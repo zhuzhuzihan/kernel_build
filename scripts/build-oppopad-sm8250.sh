@@ -65,7 +65,7 @@ make_args=(
   PYTHON=python3
   # OPPO source has legacy old-style definitions. The top Makefile adds
   # -Werror=<specific> flags, which are more specific than a bare -Wno-error.
-  'KCFLAGS=-Wno-error -Wno-error=strict-prototypes -Wno-error=implicit-int -Wno-error=date-time -Wno-error=incompatible-pointer-types -Wno-error=designated-init -Wno-error=implicit-function-declaration'
+  'KCFLAGS=-Wno-error -Wno-error=strict-prototypes'
   DTC_EXT=/usr/bin/dtc
   # Suppress scripts/setlocalversion's "+"/-g<hash> suffix: the patched source
   # tree is dirty, and stock vendor modules expect 4.19.157-perf vermagic.

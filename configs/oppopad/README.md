@@ -118,9 +118,9 @@ pipes `$(OBJDUMP) -h` into `grep -q __ksymtab`; the old LLVM 11 `llvm-objdump`
 treats the resulting EPIPE as fatal, so the script selects GNU
 `aarch64-linux-gnu-objdump` for `OBJDUMP`. OPPO's 4.19 tree also carries legacy
 old-style function definitions while the top Makefile adds specific
-`-Werror=strict-prototypes` (and similar) flags; a bare `-Wno-error` cannot
-override a more specific `-Werror=...`, so `KCFLAGS` adds the matching
-`-Wno-error=...` overrides.
+`-Werror=strict-prototypes`; a bare `-Wno-error` cannot override a more specific
+`-Werror=...`, so `KCFLAGS` adds `-Wno-error=strict-prototypes` (only that
+warning is overridden; clang 11 rejects some newer `-Werror=...` names).
 
 The script passes `LOCALVERSION=` on the make command line. With
 `CONFIG_LOCALVERSION="-perf"` this keeps the release string at
