@@ -1,0 +1,137 @@
+# OPPO Pad (OPD2101 / kona SM8250) build configuration
+
+OPPO Pad first generation is **OPD2101**, using the Qualcomm **kona**
+platform (SM8250-AC, Snapdragon 870). The official source repository is
+`oppo-source/android_kernel_oppo_sm8250`; the matching modules/devicetree
+repository is `oppo-source/android_kernel_modules_and_devicetree_oppo_sm8250`.
+Use the same branch in both repositories:
+
+- `oppo/sm8250_t_13.0.0_oppopad` — OPPO PAD OS13.0.0 (Android 13), Linux 4.19.157
+- `oppo/sm8250_11.0_oppo_pad` — OPPO Pad OS11.0 (Android 11), Linux 4.19.157
+
+The OPPO Pad branch is an Android 13 kernel tree whose `kona-perf_defconfig`
+already contains the OPPO Pad configuration. The source repository's
+`build.config.common` pins the AOSP prebuilt `clang-r399163b`
+(`prebuilts-master/clang/host/linux-x86/clang-r399163b/bin`, androidx
+`android-4.19-stable`, `LLVM=1`, `KMI_GENERATION=0`); the workflow fetches
+that exact prebuilt from commit `ee49fa39ce9be1c2a9d55bdc3a841e13e21af254`.
+
+## Repository layout
+
+The OPPO kernel tree is written for an Android source tree and contains many
+symbolic links into `vendor/`, for example:
+
+```text
+arch/arm64/kernel/rootguard -> ../../../../../vendor/oplus/kernel/secureguard/rootguard
+arch/arm64/boot/dts/vendor  -> ../../../../../../vendor/qcom/proprietary/devicetree-4.19
+```
+
+Therefore the workflow checks out the sources as:
+
+```text
+kernel/msm-4.19        # android_kernel_oppo_sm8250
+oppo-modules/          # android_kernel_modules_and_devicetree_oppo_sm8250
+vendor -> oppo-modules/vendor
+```
+
+and overlays `oppo-modules/kernel/msm-4.19/techpack/` into
+`kernel/msm-4.19/techpack/`. The script creates these links and the overlay
+before invoking kbuild. A flat checkout of only the main kernel repository
+will fail to resolve OPPO/QCOM symlink targets and will not contain the real
+`techpack/camera`, `techpack/display` and `techpack/video` sources.
+
+## Anti-root removal
+
+`oplus_native_features.mk` is the feature declaration file consumed by
+`OplusKernelEnvConfig.mk`. Its lines 27–32 enable the OPPO secure-guard family:
+
+```make
+OPLUS_FEATURE_SECURE_GUARD=yes
+OPLUS_FEATURE_SECURE_ROOTGUARD=yes
+OPLUS_FEATURE_SECURE_MOUNTGUARD=yes
+OPLUS_FEATURE_SECURE_EXECGUARD=yes
+OPLUS_FEATURE_SECURE_KEVENTUPLOAD=yes
+OPLUS_FEATURE_SECURE_KEYINTERFACESGUARD=yes
+```
+
+`patch/oppopad/disable-oplus-antiroot.patch` changes all six to `no`. This
+is sufficient because `OplusKernelEnvConfig.mk` checks each variable with
+`ifeq (...,yes)` and only then exports the corresponding `CONFIG_*` and
+`-D` flags:
+
+| Feature variable | CONFIG/-D switch | Effect disabled by the patch |
+|---|---|---|
+| `OPLUS_FEATURE_SECURE_GUARD` | `CONFIG_OPLUS_SECURE_GUARD` | Master gate for `arch/arm64/kernel/rootguard/` |
+| `OPLUS_FEATURE_SECURE_ROOTGUARD` | `CONFIG_OPLUS_ROOT_CHECK` | Syscall wrapper that kills a process when uid/euid/fsuid decreases or `addr_limit` is raised |
+| `OPLUS_FEATURE_SECURE_MOUNTGUARD` | `CONFIG_OPLUS_MOUNT_BLOCK` | Blocks read-write remount of `/system` and `/vendor`, optionally reporting it as a kernel event |
+| `OPLUS_FEATURE_SECURE_EXECGUARD` | `CONFIG_OPLUS_EXECVE_BLOCK`, `CONFIG_OPLUS_EXECVE_REPORT` | Blocks exec under `/data` (outside `/data/local/tmp`) for root, and reports execve |
+| `OPLUS_FEATURE_SECURE_KEVENTUPLOAD` | `CONFIG_OPLUS_KEVENT_UPLOAD` | Netlink `kernel_event` upload of `root_check`, `mount_report` and `execve_report` events |
+| `OPLUS_FEATURE_SECURE_KEYINTERFACESGUARD` | `-DOPLUS_DISALLOW_KEY_INTERFACES` | Makes the real mount/exec blocking implementations compile; without it those functions are stubbed to return 0 |
+
+With the six variables set to `no`, the guard objects are not built and the
+source-level `#ifdef CONFIG_OPLUS_*` blocks in `fs/exec.c`, `fs/namespace.c`,
+`arch/arm64/kernel/syscall.c`, `net/socket.c` and `arch/arm64/kernel/asm-offsets.c`
+are compiled out. `CONFIG_OPLUS_SECURE`, `CONFIG_OPLUS_SECURE_QCOM` and
+`CONFIG_OPLUS_SECURE_COMMON` in `kona-perf_defconfig` belong to the separate
+`vendor/oplus/secure/common` secure-boot/fuse driver, not to the rootguard
+implementation, and are left untouched.
+
+The build script additionally verifies the result:
+
+- all six `OPLUS_FEATURE_SECURE_*` variables are `no` in the patched source;
+- none of the six guard `CONFIG_*` symbols is enabled in the final `.config`;
+- the linked `vmlinux` contains none of the guard entry points
+  (`oplus_root_check_succ`, `oplus_root_reboot`, `oplus_invoke_syscall`,
+  `oplus_mount_block`, `oplus_exec_block`).
+
+`OPLUS_FEATURE_SECURE_*` names remain in the generated
+`OPLUS_NATIVE_FEATURE_SET`/`OPLUS_NATIVE_MACRO_FEATURES` list lines; those
+lists are not used by `OplusKernelEnvConfig.mk` to decide whether to build
+the guard. The per-feature assignments above are the decision points.
+
+## Module signing
+
+`vendor/kona-perf_defconfig` enables `CONFIG_MODULE_SIG=y`,
+`CONFIG_MODULE_SIG_FORCE=y` and `CONFIG_MODULE_SIG_SHA512=y`. A custom build
+generates its own signing key, so stock OPPO vendor modules will not be
+trusted by the new kernel. The workflow therefore disables `MODULE_SIG` and
+`MODULE_SIG_FORCE` by default (matching LineageOS's SM8250 kernel practice)
+so that the Image can load the stock vendor modules. This can be turned off
+with the `disable_module_sig` workflow input.
+
+## Build and packaging
+
+`scripts/build-oppopad-sm8250.sh`:
+
+1. validates the `kernel/msm-4.19` and `oppo-modules` layout;
+2. creates `vendor -> oppo-modules/vendor` and overlays techpack;
+3. applies `patch/oppopad/disable-oplus-antiroot.patch` and records the diff;
+4. runs `make vendor/kona-perf_defconfig`;
+5. disables module signature enforcement, runs `olddefconfig`;
+6. builds `Image` with AOSP Clang r399163b and LLD;
+7. verifies that the anti-root guard symbols are absent from `vmlinux`;
+8. emits `Image`, `kernel.config`, `kernel.release`, `build_info.txt`,
+   `kernel-source.patch` and `anti-root-verify.log`.
+
+The script passes `LOCALVERSION=` on the make command line. With
+`CONFIG_LOCALVERSION="-perf"` this keeps the release string at
+`4.19.157-perf` instead of adding `+` because the patched source is dirty;
+matching the stock vermagic is required for the retained vendor modules.
+
+The GitHub Actions workflow packages the `Image` into an AnyKernel3 ZIP with
+`anykernel/oppopad/anykernel.sh`. AnyKernel3 uses `BLOCK=auto` and
+`IS_SLOT_DEVICE=auto`, preserving the installed ramdisk and the boot image's
+DTB section; the workflow is intentionally restricted to OPPO Pad and keeps
+`do.devicecheck=0` because some ColorOS builds do not expose `OPD2101` in
+`ro.product.device`.
+
+In GitHub Actions select **OPPO Pad (OPD2101 / kona SM8250) Kernel Build
+(anti-root disabled)**, then **Run workflow**. Leave the repository/ref
+inputs empty to use the official branch. When overriding `kernel_ref` with a
+commit SHA, set `modules_ref` explicitly to the matching modules branch; the
+workflow otherwise follows `kernel_ref` for the modules repository. The
+generated ZIP is attached to the workflow artifact (and optionally a GitHub
+Release).
+
+The workflow produces an `Image`, not `boot.img`; it is designed for
+AnyKernel3 or manual kernel replacement, not for flashing a raw partition.
