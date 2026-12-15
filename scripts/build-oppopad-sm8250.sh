@@ -51,6 +51,9 @@ make_args=(
   SUBARCH=arm64
   'CC=ccache clang'
   REAL_CC=clang
+  # OPPO's 4.19 tree pipes llvm-objdump into grep -q; the old LLVM 11
+  # objdump treats the resulting EPIPE as a fatal error. Use GNU objdump.
+  OBJDUMP=aarch64-linux-gnu-objdump
   CLANG_TRIPLE=aarch64-linux-gnu-
   CLANG_TRIPLE_ARM32=arm-linux-gnueabi-
   CROSS_COMPILE=aarch64-linux-gnu-
@@ -60,7 +63,9 @@ make_args=(
   HOSTCXX=g++
   'HOSTCFLAGS=-O2 -Wall -std=gnu89 -fcommon'
   PYTHON=python3
-  KCFLAGS=-Wno-error
+  # OPPO source has legacy old-style definitions. The top Makefile adds
+  # -Werror=<specific> flags, which are more specific than a bare -Wno-error.
+  'KCFLAGS=-Wno-error -Wno-error=strict-prototypes -Wno-error=implicit-int -Wno-error=date-time -Wno-error=incompatible-pointer-types -Wno-error=designated-init -Wno-error=implicit-function-declaration'
   DTC_EXT=/usr/bin/dtc
   # Suppress scripts/setlocalversion's "+"/-g<hash> suffix: the patched source
   # tree is dirty, and stock vendor modules expect 4.19.157-perf vermagic.
