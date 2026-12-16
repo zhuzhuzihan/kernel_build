@@ -108,19 +108,50 @@ with the `disable_module_sig` workflow input.
 3. applies `patch/oppopad/disable-oplus-antiroot.patch` and records the diff;
 4. runs `make vendor/kona-perf_defconfig`;
 5. disables module signature enforcement, runs `olddefconfig`;
-6. builds `Image` with AOSP Clang r399163b and LLD;
+6. builds `Image` with AOSP Clang r399163b as the compiler and GNU binutils `aarch64-linux-gnu-ld` as the linker;
 7. verifies that the anti-root guard symbols are absent from `vmlinux`;
 8. emits `Image`, `kernel.config`, `kernel.release`, `build_info.txt`,
    `kernel-source.patch` and `anti-root-verify.log`.
 
-The r399163b toolchain needs two compatibility overrides. `scripts/Makefile.build`
-pipes `$(OBJDUMP) -h` into `grep -q __ksymtab`; the old LLVM 11 `llvm-objdump`
-treats the resulting EPIPE as fatal, so the script selects GNU
-`aarch64-linux-gnu-objdump` for `OBJDUMP`. OPPO's 4.19 tree also carries legacy
-old-style function definitions while the top Makefile adds specific
+The r399163b toolchain needs three compatibility overrides. OPPO's
+`AndroidKernel.mk` invokes kbuild with `REAL_CC=<clang>` and
+`CROSS_COMPILE=aarch64-linux-gnu-` but no `LLVM=1`, so clang is the compiler
+while LD/AR/NM/OBJCOPY/OBJDUMP come from GNU binutils. The script matches that:
+`LLVM=1` is not passed. With `LLVM=1`, `ld.lld` 11 fails on
+`R_AARCH64_ABS32` against the weak undefined `__crc_gsi_write_channel_scratch`
+(genksyms does not version that symbol because of the packed anonymous union in
+its argument) and stops the vmlinux link; GNU ld resolves the weak symbol to
+zero, which is what the official build does.
+
+`scripts/Makefile.build` pipes `$(OBJDUMP) -h` into `grep -q __ksymtab`; the old
+LLVM 11 `llvm-objdump` treats the resulting EPIPE as fatal, so the script selects
+GNU `aarch64-linux-gnu-objdump` for `OBJDUMP`. OPPO's 4.19 tree also carries
+legacy old-style function definitions while the top Makefile adds specific
 `-Werror=strict-prototypes`; a bare `-Wno-error` cannot override a more specific
 `-Werror=...`, so `KCFLAGS` adds `-Wno-error=strict-prototypes` (only that
 warning is overridden; clang 11 rejects some newer `-Werror=...` names).
+
+`OplusKernelEnvConfig.mk` is included only by the top-level Makefile, so its
+`OPLUS_FEATURE_*` values are not visible to Kbuild sub-makes unless exported or
+passed on the command line. Several Makefiles branch on them with
+`ifeq/ifneq`, for example:
+
+- `mm/Makefile`: `ifeq ($(OPLUS_FEATURE_PROCESS_RECLAIM), yes)` selects
+  `process_mm_reclaim.o` and `ifeq ($(OPLUS_FEATURE_MEMLEAK_DETECT), yes)`
+  adds `mm/task_mem/` (`update_user_tasklist`);
+- `drivers/scsi/ufs/Makefile`: `ifneq ($(OPLUS_FEATURE_UFSPLUS),)` adds
+  `ufsfeature.o` and `ufstw.o`, `ifneq ($(OPLUS_FEATURE_PADL_STATISTICS),)`
+  adds `ufs_signal_quality.o`, `ifneq ($(OPLUS_FEATURE_UFS_SHOW_LATENCY),)`
+  adds `ufs_latency_hist.o`.
+
+When those variables are missing in the sub-make, the C call sites still compile
+with the `-DOPLUS_FEATURE_*` macros while the providers are replaced by weak
+stubs or skipped, which surfaces as undefined symbols at the vmlinux link
+(`update_user_tasklist`, `is_reclaim_should_cancel`, `ufsf_*`). The script
+parses every single-token `NAME=VALUE` assignment from
+`oplus_native_features.mk` (237 variables on the OPPO Pad OS13 branch) and
+passes them on the make command line, so they propagate through `MAKEFLAGS` to
+every sub-make exactly like the Android build's exported configuration.
 
 The script passes `LOCALVERSION=` on the make command line. With
 `CONFIG_LOCALVERSION="-perf"` this keeps the release string at

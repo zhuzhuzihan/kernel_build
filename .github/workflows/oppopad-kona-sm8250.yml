@@ -213,7 +213,7 @@ jobs:
             echo "| modules 源码 | $MODULES_REPOSITORY @ $MODULES_REF |"
             echo "| 内核版本 | $KERNEL_RELEASE |"
             echo '| 配置 | vendor/kona-perf_defconfig |'
-            echo '| 编译器 | AOSP Clang r399163b（clang 11 / LLD 11） |'
+            echo '| 编译器 | AOSP Clang r399163b（clang 11）+ GNU binutils ld |'
             echo '| 反 root 补丁 | patch/oppopad/disable-oplus-antiroot.patch |'
             echo '| OPLUS 反 root 开关 | OPLUS_FEATURE_SECURE_GUARD / ROOTGUARD / MOUNTGUARD / EXECGUARD / KEVENTUPLOAD / KEYINTERFACESGUARD = no |'
             echo "| 模块签名强制 | DISABLE_MODULE_SIG=$DISABLE_MODULE_SIG |"

@@ -58,7 +58,12 @@ make_args=(
   CLANG_TRIPLE_ARM32=arm-linux-gnueabi-
   CROSS_COMPILE=aarch64-linux-gnu-
   CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-  LLVM=1
+  # Clang is the compiler, but keep GNU binutils for LD/AR/NM/OBJCOPY.
+  # Official AndroidKernel.mk passes REAL_CC=clang with CROSS_COMPILE only,
+  # so the kernel links with aarch64-linux-gnu-ld. ld.lld 11 rejects the
+  # R_AARCH64_ABS32 relocation against the weak undefined __crc_* symbol
+  # that genksyms does not version (gsi_write_channel_scratch); GNU ld
+  # resolves it to zero, matching OPPO's own build.
   HOSTCC=gcc
   HOSTCXX=g++
   'HOSTCFLAGS=-O2 -Wall -std=gnu89 -fcommon'
@@ -131,6 +136,25 @@ else
   printf 'DISABLE_ANTIROOT=false: building with stock OPPO secure guard.\n'
 fi
 
+# Kbuild sub-makes do not see variables that OplusKernelEnvConfig.mk only
+# includes in the top-level make: mm/Makefile, drivers/scsi/ufs/Makefile,
+# mm/task_mem and others test $(OPLUS_FEATURE_*) with ifeq/ifneq. Without
+# them the build picks weak stubs or skips vendor objects while the C call
+# sites are still compiled with -DOPLUS_FEATURE_*, producing undefined
+# symbols at vmlinux link (update_user_tasklist, is_reclaim_should_cancel,
+# ufsf_*). Pass every single-token assignment from oplus_native_features.mk
+# on the make command line so it propagates through MAKEFLAGS to sub-makes.
+base_make_arg_count="${#make_args[@]}"
+feature_args=()
+while IFS='=' read -r feature_name feature_value; do
+  [[ "$feature_name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+  [[ -n "$feature_value" && "$feature_value" != *[[:space:]]* ]] || continue
+  feature_args+=("$feature_name=$feature_value")
+done < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+$' \
+  "$kernel/oplus_native_features.mk")
+make_args+=("${feature_args[@]}")
+printf 'OPPO feature variables passed to kbuild: %d\n' "${#feature_args[@]}"
+
 {
   printf 'OPPO Pad (OPD2101) kona SM8250 kernel build\n'
   printf 'Source: https://github.com/%s\n' "$source_repo"
@@ -150,10 +174,12 @@ fi
   fi
   printf 'Disable module signature enforcement: %s\n' "$disable_module_sig"
   printf 'Compiler: %s\n' "$(clang --version | head -n 1)"
-  printf 'Linker: %s\n' "$(ld.lld --version | head -n 1)"
+  printf 'Linker: %s\n' "$(aarch64-linux-gnu-ld --version | head -n 1)"
   printf 'Date: %s\n' "$(date -u +%FT%TZ)"
+  printf 'Oplus feature variables: %d (from oplus_native_features.mk)\n' \
+    "${#feature_args[@]}"
   printf 'Make arguments:'
-  printf ' %q' "${make_args[@]}"
+  printf ' %q' "${make_args[@]:0:base_make_arg_count}"
   printf '\n'
 } > "$artifacts/build_info.txt"
 
@@ -201,10 +227,10 @@ if [[ "$disable_antiroot" == true ]]; then
   # The guard code is compiled only when its CONFIG_* symbols are exported by
   # OplusKernelEnvConfig.mk. A successful anti-root build must not link any of
   # the root/mount/exec guard entry points.
-  if llvm-nm --defined-only "$out/vmlinux" \
+  if aarch64-linux-gnu-nm --defined-only "$out/vmlinux" \
     | grep -Eq '[[:space:]][Tt][[:space:]]+(oplus_root_check_succ|oplus_root_reboot|oplus_invoke_syscall|oplus_mount_block|oplus_exec_block)$'; then
     printf 'Anti-root guard symbols are still linked into vmlinux:\n' >&2
-    llvm-nm --defined-only "$out/vmlinux" \
+    aarch64-linux-gnu-nm --defined-only "$out/vmlinux" \
       | grep -E '[[:space:]][Tt][[:space:]]+(oplus_root_check_succ|oplus_root_reboot|oplus_invoke_syscall|oplus_mount_block|oplus_exec_block)$' >&2
     exit 1
   fi
