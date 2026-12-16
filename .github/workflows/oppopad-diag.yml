@@ -1,0 +1,78 @@
+name: OPPO Pad diag genksyms
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  diag:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout build repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/*
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl device-tree-compiler flex git \
+            libelf-dev libncurses-dev libssl-dev perl python3 rsync unzip zip xz-utils \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+
+      - name: Cache AOSP Clang r399163b
+        id: cache_clang
+        uses: actions/cache@v4
+        with:
+          path: ~/aosp-clang/clang-r399163b
+          key: aosp-clang-Linux-clang-r399163b-ee49fa39ce9be1c2a9d55bdc3a841e13e21af254
+
+      - name: Download AOSP Clang r399163b
+        if: steps.cache_clang.outputs.cache-hit != 'true'
+        run: |
+          TOOLCHAIN="$HOME/aosp-clang/clang-r399163b"
+          mkdir -p "$TOOLCHAIN"
+          curl --fail --location --retry 5 --retry-all-errors --max-time 1800 \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/ee49fa39ce9be1c2a9d55bdc3a841e13e21af254/clang-r399163b.tar.gz" \
+            --output "$RUNNER_TEMP/aosp-clang.tar.gz"
+          tar -xzf "$RUNNER_TEMP/aosp-clang.tar.gz" -C "$TOOLCHAIN"
+          rm "$RUNNER_TEMP/aosp-clang.tar.gz"
+
+      - name: Configure toolchain environment
+        run: |
+          TOOLCHAIN="$HOME/aosp-clang/clang-r399163b"
+          "$TOOLCHAIN/bin/clang" --version
+          echo "$TOOLCHAIN/bin" >> "$GITHUB_PATH"
+
+      - name: Checkout OPPO Pad kernel source
+        uses: actions/checkout@v4
+        with:
+          repository: oppo-source/android_kernel_oppo_sm8250
+          ref: oppo/sm8250_t_13.0.0_oppopad
+          path: kernel/msm-4.19
+          fetch-depth: 1
+
+      - name: Checkout OPPO modules and devicetree source
+        uses: actions/checkout@v4
+        with:
+          repository: oppo-source/android_kernel_modules_and_devicetree_oppo_sm8250
+          ref: oppo/sm8250_t_13.0.0_oppopad
+          path: oppo-modules
+          fetch-depth: 1
+
+      - name: Diagnose gsi genksyms
+        run: bash scripts/diag-gsi-genksyms.sh
