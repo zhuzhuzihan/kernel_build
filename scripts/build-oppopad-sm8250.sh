@@ -153,6 +153,25 @@ if [[ -d "$techpack_dir" ]]; then
   rsync -a "$techpack_dir/" "$kernel/techpack/"
 fi
 
+# Android 11's public modules repository omits vendor/oplus/kernel/
+# wakelock_profiler, while the kernel Kconfig, drivers/soc/Makefile and the
+# power code (under OPLUS_FEATURE_POWERINFO_STANDBY) require it. Restore the
+# directory from the same 4.19 vendor implementation shipped in the Android
+# 13 branch (vendor_overlay/), and recreate the two symlinks present in the
+# Android 13 kernel tree.
+if [[ "$(basename "$feature_file")" == nativefeatures.mk ]]; then
+  wakelock_src="$workspace/vendor_overlay/oppopad/wakelock_profiler"
+  wakelock_dst="$vendor_root/oplus/kernel/wakelock_profiler"
+  if [[ ! -d "$wakelock_dst" ]]; then
+    mkdir -p "$vendor_root/oplus/kernel"
+    cp -a "$wakelock_src" "$wakelock_dst"
+  fi
+  ln -sfn "../../../../../vendor/oplus/kernel/wakelock_profiler/" \
+    "$kernel/drivers/soc/oplus/owakelock"
+  ln -sfn "../../../../../vendor/oplus/kernel/wakelock_profiler/oplus_wakelock_profiler.h" \
+    "$kernel/include/soc/oplus/oplus_wakelock_profiler.h"
+fi
+
 # Start from an unmodified source tree, then apply build patches.
 #   fix-rtic-bss-placement.patch: move .bss.rtic (selinux_state) into the
 #   main .bss output section; OPPO's trailing second .bss block lands at
