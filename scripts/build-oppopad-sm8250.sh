@@ -35,6 +35,8 @@ defconfig="${KERNEL_DEFCONFIG:-vendor/kona-perf_defconfig}"
 image_target="${KERNEL_IMAGE_TARGET:-Image}"
 disable_antiroot="${DISABLE_ANTIROOT:-true}"
 disable_module_sig="${DISABLE_MODULE_SIG:-true}"
+enable_bakasu="${ENABLE_BAKASU:-false}"
+bakasu_hook_patch="$workspace/patch/oppopad/bakasu-manual-hooks-4.19-a11.patch"
 antiroot_patch_a13="$workspace/patch/oppopad/disable-oplus-antiroot.patch"
 antiroot_patch_a11="$workspace/patch/oppopad/disable-oplus-antiroot-a11.patch"
 genksyms_patch="$workspace/patch/oppopad/genksyms-strip-packed.patch"
@@ -110,6 +112,12 @@ verify_source() {
   git -C "$kernel" apply --reverse --check "$lds_patch"
   if [[ "$disable_antiroot" == true ]]; then
     git -C "$kernel" apply --reverse --check "$antiroot_patch"
+  fi
+  if [[ "$enable_bakasu" == true ]]; then
+    git -C "$kernel" apply --reverse --check "$bakasu_hook_patch"
+    test -d "$kernel/KernelSU/.git"
+    git -C "$kernel/KernelSU" diff --exit-code HEAD
+    git -C "$kernel/KernelSU" diff --cached --exit-code
   fi
   git -C "$kernel" diff --binary HEAD \
     | cmp - "$artifacts/kernel-source.patch"
@@ -273,6 +281,14 @@ printf 'OPPO feature variables passed to kbuild: %d (from %s)\n' \
     printf 'Source patches: none\n'
   fi
   printf 'Disable module signature enforcement: %s\n' "$disable_module_sig"
+  printf 'BakaSU enabled: %s\n' "$enable_bakasu"
+  if [[ "$enable_bakasu" == true ]]; then
+    printf 'BakaSU source: https://github.com/Baka-SU/BakaSU\n'
+    printf 'BakaSU ref: %s\n' "${BAKASU_REF:-unknown}"
+    printf 'BakaSU commit: %s\n' "$(git -C "$kernel/KernelSU" rev-parse HEAD)"
+    printf 'BakaSU hook patch: patch/oppopad/bakasu-manual-hooks-4.19-a11.patch\n'
+    printf 'BakaSU configuration: KSU=y KSU_MANUAL_HOOK=y; auto setuid/initrc/input hooks; KALLSYMS_ALL=y\n'
+  fi
   printf 'Compiler: %s\n' "$(clang --version | head -n 1)"
   printf 'Linker: %s\n' "$(ld.lld --version | head -n 1)"
   printf 'Date: %s\n' "$(date -u +%FT%TZ)"
@@ -292,6 +308,20 @@ if [[ "$disable_module_sig" == true ]]; then
   "$kernel/scripts/config" --file "$out/.config" \
     --disable MODULE_SIG \
     --disable MODULE_SIG_FORCE
+fi
+
+if [[ "$enable_bakasu" == true ]]; then
+  "$kernel/scripts/config" --file "$out/.config" \
+    --enable KSU \
+    --enable KSU_MANUAL_HOOK \
+    --enable KSU_MANUAL_HOOK_AUTO_SETUID_HOOK \
+    --enable KSU_MANUAL_HOOK_AUTO_INITRC_HOOK \
+    --enable KSU_MANUAL_HOOK_AUTO_INPUT_HOOK \
+    --enable KALLSYMS \
+    --enable KALLSYMS_ALL \
+    --enable INPUT \
+    --disable KSU_TRACEPOINT_HOOK \
+    --disable KSU_SUSFS
 fi
 
 make -C "$kernel" "${make_args[@]}" olddefconfig \
@@ -320,6 +350,26 @@ if [[ "$disable_antiroot" == true ]]; then
   done
 fi
 
+if [[ "$enable_bakasu" == true ]]; then
+  printf 'Required BakaSU configuration after olddefconfig:\n' \
+    | tee "$artifacts/bakasu-config.log"
+  for symbol in KSU KSU_MANUAL_HOOK KSU_MANUAL_HOOK_AUTO_SETUID_HOOK \
+    KSU_MANUAL_HOOK_AUTO_INITRC_HOOK KSU_MANUAL_HOOK_AUTO_INPUT_HOOK \
+    KALLSYMS KALLSYMS_ALL COMPAT SECURITY SECURITY_SELINUX INPUT; do
+    grep -Fx "CONFIG_${symbol}=y" "$out/.config" \
+      | tee -a "$artifacts/bakasu-config.log" || {
+        printf 'Required BakaSU configuration is missing: CONFIG_%s=y\n' "$symbol" >&2
+        exit 1
+      }
+  done
+  for symbol in KSU_TRACEPOINT_HOOK KSU_SUSFS; do
+    if grep -Eq "^CONFIG_${symbol}=[ym]$" "$out/.config"; then
+      printf 'Incompatible BakaSU hook method is enabled: CONFIG_%s\n' "$symbol" >&2
+      exit 1
+    fi
+  done
+fi
+
 make -C "$kernel" "${make_args[@]}" -j"$(nproc)" "$image_target" \
   2>&1 | tee "$artifacts/build.log"
 
@@ -336,6 +386,20 @@ if [[ "$disable_antiroot" == true ]]; then
   fi
   printf 'Anti-root guard symbols absent from vmlinux.\n' \
     | tee "$artifacts/anti-root-verify.log"
+fi
+
+if [[ "$enable_bakasu" == true ]]; then
+  aarch64-linux-gnu-nm --defined-only "$out/vmlinux" \
+    | grep -E '[[:space:]][Tt][[:space:]]+ksu_handle_(execveat|post_execveat|stat|newfstat_ret|fstat64_ret|faccessat|sys_reboot)$' \
+    | tee "$artifacts/bakasu-symbols.log"
+  for symbol in ksu_handle_execveat ksu_handle_post_execveat ksu_handle_stat \
+    ksu_handle_newfstat_ret ksu_handle_fstat64_ret ksu_handle_faccessat \
+    ksu_handle_sys_reboot; do
+    grep -Eq "[[:space:]][Tt][[:space:]]+$symbol$" "$artifacts/bakasu-symbols.log" || {
+      printf 'Linked BakaSU hook symbol is missing: %s\n' "$symbol" >&2
+      exit 1
+    }
+  done
 fi
 
 cp "$out/arch/arm64/boot/$image_target" "$artifacts/$image_target"

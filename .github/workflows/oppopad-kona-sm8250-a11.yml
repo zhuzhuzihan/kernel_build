@@ -28,6 +28,16 @@ on:
         required: false
         default: true
         type: boolean
+      enable_bakasu:
+        description: '集成 BakaSU 手动钩子'
+        required: false
+        default: true
+        type: boolean
+      bakasu_ref:
+        description: 'BakaSU 分支、标签或提交（默认固定本轮验证提交）'
+        required: false
+        default: '57b2db6076f439cfd489f14576444e8f0f2f0a25'
+        type: string
       upload_to_release:
         description: '上传到 Release'
         required: false
@@ -46,6 +56,8 @@ env:
   CLANG_COMMIT: ee49fa39ce9be1c2a9d55bdc3a841e13e21af254
   DISABLE_ANTIROOT: 'true'
   DISABLE_MODULE_SIG: ${{ inputs.disable_module_sig }}
+  ENABLE_BAKASU: ${{ inputs.enable_bakasu }}
+  BAKASU_REF: ${{ inputs.bakasu_ref }}
   KBUILD_BUILD_USER: build-user
   KBUILD_BUILD_HOST: build-host
   KBUILD_BUILD_VERSION: '1'
@@ -144,13 +156,32 @@ jobs:
           path: oppo-modules
           fetch-depth: 1
 
+      - name: Set up BakaSU and manual hooks
+        id: setup_bakasu
+        if: ${{ inputs.enable_bakasu }}
+        working-directory: kernel/msm-4.19
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/oppopad"
+          git diff --exit-code HEAD
+          git diff --cached --exit-code
+          curl --fail --location --retry 3 --retry-all-errors \
+            "https://raw.githubusercontent.com/Baka-SU/BakaSU/$BAKASU_REF/kernel/setup.sh" \
+            --output "$RUNNER_TEMP/setup-bakasu.sh"
+          bash "$RUNNER_TEMP/setup-bakasu.sh" "$BAKASU_REF" \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/oppopad/bakasu-setup.log"
+          test "$(git -C KernelSU rev-parse HEAD)" = \
+            "$(git -C KernelSU rev-parse "$BAKASU_REF^{commit}")"
+          git apply --check "$GITHUB_WORKSPACE/patch/oppopad/bakasu-manual-hooks-4.19-a11.patch"
+          git apply "$GITHUB_WORKSPACE/patch/oppopad/bakasu-manual-hooks-4.19-a11.patch"
+          git diff --binary HEAD > "$GITHUB_WORKSPACE/artifacts/oppopad/kernel-source.patch"
+
       - name: Configure and build OPPO Pad kernel
         id: build_kernel
         run: bash scripts/build-oppopad-sm8250.sh
 
       - name: Verify kernel source matches expected anti-root patch
         id: verify_source
-        if: ${{ always() && steps.kernel_source.outcome == 'success' && steps.modules_source.outcome == 'success' && steps.build_kernel.outcome == 'success' }}
+        if: ${{ always() && steps.kernel_source.outcome == 'success' && steps.modules_source.outcome == 'success' && steps.build_kernel.outcome == 'success' && (!inputs.enable_bakasu || steps.setup_bakasu.outcome == 'success') }}
         run: bash scripts/build-oppopad-sm8250.sh --verify-source
 
       - name: Package AnyKernel3
@@ -162,8 +193,13 @@ jobs:
           cp anykernel/oppopad/anykernel.sh AnyKernel3/anykernel.sh
           cp artifacts/oppopad/Image AnyKernel3/Image
           KERNEL_STRING="OPPO Pad (OPD2101) kona SM8250 A11 $KERNEL_RELEASE (anti-root disabled)"
+          ROOT_SUFFIX=""
+          if [ "$ENABLE_BAKASU" = true ]; then
+            KERNEL_STRING="$KERNEL_STRING + BakaSU"
+            ROOT_SUFFIX="-BakaSU"
+          fi
           sed -i "s|@KERNEL_STRING@|$KERNEL_STRING|" AnyKernel3/anykernel.sh
-          PACKAGE_NAME="OPPO-Pad-OPD2101-kona-A11-${KERNEL_RELEASE}-antiroot-off-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          PACKAGE_NAME="OPPO-Pad-OPD2101-kona-A11-${KERNEL_RELEASE}${ROOT_SUFFIX}-antiroot-off-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
           echo "package_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
           cd AnyKernel3
           zip -r9 "$GITHUB_WORKSPACE/artifacts/oppopad/$PACKAGE_NAME.zip" . \
@@ -193,6 +229,9 @@ jobs:
             artifacts/oppopad/build_info.txt
             artifacts/oppopad/kernel-source.patch
             artifacts/oppopad/anti-root-verify.log
+            artifacts/oppopad/bakasu-setup.log
+            artifacts/oppopad/bakasu-config.log
+            artifacts/oppopad/bakasu-symbols.log
 
       - name: Post build summary
         if: always()
@@ -219,6 +258,11 @@ jobs:
             echo '| OPLUS 反 root 开关 | OPLUS_FEATURE_SECURE_GUARD / ROOTGUARD / MOUNTGUARD / EXECGUARD / KEVENTUPLOAD / KEYINTERFACESGUARD = no |'
             echo "| 模块签名强制 | DISABLE_MODULE_SIG=$DISABLE_MODULE_SIG |"
             echo "| 源码检查 | $SOURCE_CHECK_STATUS |"
+            echo "| BakaSU | $ENABLE_BAKASU |"
+            if [ "$ENABLE_BAKASU" = true ]; then
+              echo "| BakaSU ref | $BAKASU_REF |"
+              echo '| BakaSU 钩子 | manual: execveat/post_execveat/faccessat/stat/newfstat_ret/fstat64_ret/sys_reboot；auto: setuid/initrc/input |'
+            fi
             echo "| AnyKernel3 | $PACKAGE_NAME.zip |"
             echo
             echo '> 该 workflow 会生成 Image 与 AnyKernel3 ZIP，并验证 vmlinux 中不含'
