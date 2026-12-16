@@ -170,6 +170,22 @@ if [[ "$(basename "$feature_file")" == nativefeatures.mk ]]; then
     "$kernel/drivers/soc/oplus/owakelock"
   ln -sfn "../../../../../vendor/oplus/kernel/wakelock_profiler/oplus_wakelock_profiler.h" \
     "$kernel/include/soc/oplus/oplus_wakelock_profiler.h"
+
+  # Android 11's public source points drivers/soc/oplus/sensor at the
+  # external msm_amss/slpi_proc tree, which is not published in
+  # oppo-source. The Android 13 branch ships the compatible 4.19 OPPO
+  # sensor interface drivers under vendor/oplus/sensor/kernel/qcom/sensor.
+  # Drop the dangling symlink and populate the directory with that overlay
+  # so the Kconfig source and the enabled sensor configs build.
+  sensor_src="$workspace/vendor_overlay/oppopad/sensor"
+  sensor_dir="$kernel/drivers/soc/oplus/sensor"
+  if [[ -L "$sensor_dir" ]]; then
+    rm -f "$sensor_dir"
+  fi
+  if [[ ! -d "$sensor_dir" ]]; then
+    mkdir -p "$sensor_dir"
+    cp -a "$sensor_src/." "$sensor_dir/"
+  fi
 fi
 
 # Start from an unmodified source tree, then apply build patches.
@@ -189,18 +205,15 @@ if [[ "$disable_antiroot" == true ]]; then
 else
   printf 'DISABLE_ANTIROOT=false: building with stock OPPO secure guard.\n'
 fi
-if git -C "$kernel" diff --exit-code HEAD >/dev/null 2>&1; then
-  for p in "${patches[@]}"; do
+for p in "${patches[@]}"; do
+  if git -C "$kernel" apply --reverse --check "$p" >/dev/null 2>&1; then
+    printf 'Kernel patch already applied: %s\n' "${p#"$workspace"/}"
+  else
     git -C "$kernel" apply --check "$p"
     git -C "$kernel" apply "$p"
     printf 'Applied kernel patch: %s\n' "${p#"$workspace"/}"
-  done
-else
-  for p in "${patches[@]}"; do
-    git -C "$kernel" apply --reverse --check "$p"
-  done
-  printf 'Kernel patches already applied.\n'
-fi
+  fi
+done
 git -C "$kernel" diff --binary HEAD > "$artifacts/kernel-source.patch"
 
 # Kbuild sub-makes do not see variables that OplusKernelEnvConfig.mk only
