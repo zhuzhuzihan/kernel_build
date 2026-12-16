@@ -1,0 +1,227 @@
+name: OPPO Pad (OPD2101 / kona SM8250) Android 11 Kernel Build (anti-root disabled)
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_repository:
+        description: 'OPPO 内核仓库（owner/name），留空使用 oppo-source 官方仓库'
+        required: false
+        default: ''
+        type: string
+      kernel_ref:
+        description: '内核分支、标签或提交，留空使用 OPPO Pad Android 11（ColorOS 11.0）分支'
+        required: false
+        default: ''
+        type: string
+      modules_repository:
+        description: 'OPPO modules/devicetree 仓库（owner/name），留空使用官方仓库'
+        required: false
+        default: ''
+        type: string
+      modules_ref:
+        description: 'modules/devicetree 分支、标签或提交，留空跟随 kernel_ref'
+        required: false
+        default: ''
+        type: string
+      disable_module_sig:
+        description: '关闭模块签名强制，允许自编译内核加载原厂 vendor 模块'
+        required: false
+        default: true
+        type: boolean
+      upload_to_release:
+        description: '上传到 Release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  KERNEL_REPOSITORY: ${{ inputs.kernel_repository || 'oppo-source/android_kernel_oppo_sm8250' }}
+  KERNEL_REF: ${{ inputs.kernel_ref || 'oppo/sm8250_11.0_oppo_pad' }}
+  MODULES_REPOSITORY: ${{ inputs.modules_repository || 'oppo-source/android_kernel_modules_and_devicetree_oppo_sm8250' }}
+  MODULES_REF: ${{ inputs.modules_ref || inputs.kernel_ref || 'oppo/sm8250_11.0_oppo_pad' }}
+  CLANG_REVISION: clang-r399163b
+  CLANG_COMMIT: ee49fa39ce9be1c2a9d55bdc3a841e13e21af254
+  DISABLE_ANTIROOT: 'true'
+  DISABLE_MODULE_SIG: ${{ inputs.disable_module_sig }}
+  KBUILD_BUILD_USER: build-user
+  KBUILD_BUILD_HOST: build-host
+  KBUILD_BUILD_VERSION: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout build repository
+        uses: actions/checkout@v4
+
+      - name: Validate build script syntax
+        run: bash -n scripts/build-oppopad-sm8250.sh
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/*
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl device-tree-compiler flex git \
+            libelf-dev libncurses-dev libssl-dev perl python3 rsync unzip zip xz-utils \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+          df -h
+
+      - name: Cache AOSP Clang r399163b
+        id: cache_clang
+        uses: actions/cache@v4
+        with:
+          path: ~/aosp-clang/${{ env.CLANG_REVISION }}
+          key: aosp-clang-${{ runner.os }}-${{ env.CLANG_REVISION }}-${{ env.CLANG_COMMIT }}
+          save-always: true
+
+      - name: Download AOSP Clang r399163b
+        if: steps.cache_clang.outputs.cache-hit != 'true'
+        run: |
+          TOOLCHAIN="$HOME/aosp-clang/$CLANG_REVISION"
+          mkdir -p "$TOOLCHAIN"
+          for attempt in 1 2 3 4 5; do
+            rm -f "$RUNNER_TEMP/aosp-clang.tar.gz"
+            if curl --fail --location --retry 3 --retry-all-errors --max-time 1800 \
+              "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/$CLANG_COMMIT/$CLANG_REVISION.tar.gz" \
+              --output "$RUNNER_TEMP/aosp-clang.tar.gz" \
+            && tar -tzf "$RUNNER_TEMP/aosp-clang.tar.gz" > /dev/null 2>&1; then
+              tar -xzf "$RUNNER_TEMP/aosp-clang.tar.gz" -C "$TOOLCHAIN"
+              rm "$RUNNER_TEMP/aosp-clang.tar.gz"
+              echo "clang archive OK on attempt $attempt"
+              exit 0
+            fi
+            echo "::warning::clang archive truncated/unreachable (attempt $attempt), retrying"
+            sleep 20
+          done
+          echo "::error::clang archive failed after 5 attempts"
+          exit 1
+
+      - name: Configure toolchain environment
+        run: |
+          TOOLCHAIN="$HOME/aosp-clang/$CLANG_REVISION"
+          "$TOOLCHAIN/bin/clang" --version
+          "$TOOLCHAIN/bin/ld.lld" --version
+          echo "$TOOLCHAIN/bin" >> "$GITHUB_PATH"
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: oppopad-kona-a11-${{ env.KERNEL_REF }}-${{ env.CLANG_REVISION }}
+          max-size: 2G
+
+      - name: Checkout OPPO Pad kernel source
+        id: kernel_source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KERNEL_REPOSITORY }}
+          ref: ${{ env.KERNEL_REF }}
+          path: kernel/msm-4.19
+          fetch-depth: 1
+
+      - name: Checkout OPPO modules and devicetree source
+        id: modules_source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MODULES_REPOSITORY }}
+          ref: ${{ env.MODULES_REF }}
+          path: oppo-modules
+          fetch-depth: 1
+
+      - name: Configure and build OPPO Pad kernel
+        id: build_kernel
+        run: bash scripts/build-oppopad-sm8250.sh
+
+      - name: Verify kernel source matches expected anti-root patch
+        id: verify_source
+        if: ${{ always() && steps.kernel_source.outcome == 'success' && steps.modules_source.outcome == 'success' && steps.build_kernel.outcome == 'success' }}
+        run: bash scripts/build-oppopad-sm8250.sh --verify-source
+
+      - name: Package AnyKernel3
+        id: package
+        env:
+          KERNEL_RELEASE: ${{ steps.build_kernel.outputs.kernel_release }}
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          cp anykernel/oppopad/anykernel.sh AnyKernel3/anykernel.sh
+          cp artifacts/oppopad/Image AnyKernel3/Image
+          KERNEL_STRING="OPPO Pad (OPD2101) kona SM8250 A11 $KERNEL_RELEASE (anti-root disabled)"
+          sed -i "s|@KERNEL_STRING@|$KERNEL_STRING|" AnyKernel3/anykernel.sh
+          PACKAGE_NAME="OPPO-Pad-OPD2101-kona-A11-${KERNEL_RELEASE}-antiroot-off-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          echo "package_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
+          cd AnyKernel3
+          zip -r9 "$GITHUB_WORKSPACE/artifacts/oppopad/$PACKAGE_NAME.zip" . \
+            -x '.git/*' '*.md' '*README*' '*.zip'
+
+      - name: Upload kernel artifacts and build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oppopad-kona-sm8250-a11-${{ github.run_number }}
+          path: artifacts/oppopad/
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 0
+
+      - name: Create release
+        if: ${{ inputs.upload_to_release && steps.build_kernel.outcome == 'success' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: oppopad-kona-a11-${{ github.run_number }}-${{ github.run_attempt }}
+          name: OPPO Pad kona A11 ${{ steps.build_kernel.outputs.kernel_release }}
+          body_path: artifacts/oppopad/build_info.txt
+          files: |
+            artifacts/oppopad/Image
+            artifacts/oppopad/*.zip
+            artifacts/oppopad/kernel.config
+            artifacts/oppopad/build_info.txt
+            artifacts/oppopad/kernel-source.patch
+            artifacts/oppopad/anti-root-verify.log
+
+      - name: Post build summary
+        if: always()
+        env:
+          BUILD_STATUS: ${{ job.status }}
+          KERNEL_RELEASE: ${{ steps.build_kernel.outputs.kernel_release }}
+          PACKAGE_NAME: ${{ steps.package.outputs.package_name }}
+          SOURCE_CHECK_STATUS: ${{ steps.verify_source.outcome }}
+        run: |
+          {
+            echo '## OPPO Pad (OPD2101 / kona SM8250) Android 11 build'
+            echo
+            echo '| 项目 | 值 |'
+            echo '|------|-----|'
+            echo "| 构建状态 | $BUILD_STATUS |"
+            echo '| 设备 | OPPO Pad OPD2101，kona / SM8250-AC（骁龙 870） |'
+            echo "| 内核源码 | $KERNEL_REPOSITORY @ $KERNEL_REF |"
+            echo "| modules 源码 | $MODULES_REPOSITORY @ $MODULES_REF |"
+            echo "| 内核版本 | $KERNEL_RELEASE |"
+            echo '| 配置 | vendor/kona-perf_defconfig |'
+            echo '| 编译器 | AOSP Clang r399163b + ld.lld 11（LLVM=1） |'
+            echo '| Android 版本 | 11 / ColorOS 11.0（分支 oppo/sm8250_11.0_oppo_pad） |'
+            echo '| 反 root 补丁 | patch/oppopad/disable-oplus-antiroot-a11.patch（nativefeatures.mk） |'
+            echo '| OPLUS 反 root 开关 | OPLUS_FEATURE_SECURE_GUARD / ROOTGUARD / MOUNTGUARD / EXECGUARD / KEVENTUPLOAD / KEYINTERFACESGUARD = no |'
+            echo "| 模块签名强制 | DISABLE_MODULE_SIG=$DISABLE_MODULE_SIG |"
+            echo "| 源码检查 | $SOURCE_CHECK_STATUS |"
+            echo "| AnyKernel3 | $PACKAGE_NAME.zip |"
+            echo
+            echo '> 该 workflow 会生成 Image 与 AnyKernel3 ZIP，并验证 vmlinux 中不含'
+            echo '> oplus_root_check_succ / oplus_invoke_syscall / oplus_mount_block /'
+            echo '> oplus_exec_block 等反 root 入口符号。'
+          } >> "$GITHUB_STEP_SUMMARY"
