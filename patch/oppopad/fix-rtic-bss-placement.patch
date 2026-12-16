@@ -1,0 +1,33 @@
+diff --git a/arch/arm64/kernel/vmlinux.lds.S b/arch/arm64/kernel/vmlinux.lds.S
+index 86a57e2..6a150f8 100644
+--- a/arch/arm64/kernel/vmlinux.lds.S
++++ b/arch/arm64/kernel/vmlinux.lds.S
+@@ -5,6 +5,18 @@
+  * Written by Martin Mares <mj@atrey.karlin.mff.cuni.cz>
+  */
+ 
++/*
++ * OPPO adds __rticdata (security/selinux/hooks.c: selinux_state) in section
++ * .bss.rtic and originally placed a second ".bss : { RTIC_BSS }" block after
++ * STABS_DEBUG. The debug sections use address 0 and reset the location
++ * counter, so GNU ld and older ld.lld put that section near address 0x30,
++ * far outside the ADRP range of .text. Place .bss.rtic inside the main .bss
++ * output section instead, which also keeps it between __bss_start and
++ * __bss_stop so head.S clears it.
++ */
++#define BSS_FIRST_SECTIONS \
++	. = ALIGN(PAGE_SIZE); \
++	KEEP(*(.bss.rtic))
+ #include <asm-generic/vmlinux.lds.h>
+ #include <asm/cache.h>
+ #include <asm/kernel-pgtable.h>
+@@ -261,9 +273,6 @@ SECTIONS
+ 
+ 	HEAD_SYMBOLS
+ 
+-	.bss : {			/* bss segment		*/
+-         RTIC_BSS
+-	}
+ }
+ 
+ /*

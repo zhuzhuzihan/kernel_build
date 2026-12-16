@@ -105,8 +105,9 @@ with the `disable_module_sig` workflow input.
 
 1. validates the `kernel/msm-4.19` and `oppo-modules` layout;
 2. creates `vendor -> oppo-modules/vendor` and overlays techpack;
-3. applies `patch/oppopad/disable-oplus-antiroot.patch` and
-   `patch/oppopad/genksyms-strip-packed.patch`, and records the diff;
+3. applies `patch/oppopad/disable-oplus-antiroot.patch`,
+   `patch/oppopad/genksyms-strip-packed.patch` and
+   `patch/oppopad/fix-rtic-bss-placement.patch`, and records the diff;
 4. runs `make vendor/kona-perf_defconfig`;
 5. disables module signature enforcement, runs `olddefconfig`;
 6. builds `Image` with AOSP Clang r399163b and ld.lld 11 (`LLVM=1`);
@@ -114,7 +115,7 @@ with the `disable_module_sig` workflow input.
 8. emits `Image`, `kernel.config`, `kernel.release`, `build_info.txt`,
    `kernel-source.patch` and `anti-root-verify.log`.
 
-The r399163b toolchain needs three compatibility overrides.
+The r399163b toolchain needs four compatibility overrides.
 
 1. `scripts/Makefile.build` pipes `$(OBJDUMP) -h` into `grep -q __ksymtab`;
    the old LLVM 11 `llvm-objdump` treats the resulting EPIPE as fatal, so the
@@ -140,9 +141,20 @@ The r399163b toolchain needs three compatibility overrides.
    Attributes do not contribute to symbol CRCs, so hiding `__packed` from the
    `__GENKSYMS__` preprocessing pass only leaves the compiled kernel byte
    layout unchanged while letting genksyms parse every type and emit all 46
-   CRCs. Do not switch to GNU ld to dodge the ABS32 failure: binutils 2.38
-   then fails the same `-shared` link with `R_AARCH64_ADR_PREL_PG_HI21`
-   truncation against `selinux_state` in `.bss.rtic`, which ld.lld 11 links.
+   CRCs. Both GNU ld 2.38 and ld.lld 11 also fail the `-shared` link on
+   `selinux_state` in `.bss.rtic` until override 4 moves that section.
+
+4. `patch/oppopad/fix-rtic-bss-placement.patch` fixes OPPO's custom
+   `arch/arm64/kernel/vmlinux.lds.S`. OPPO puts `__rticdata`
+   (`security/selinux/hooks.c: selinux_state`, section `.bss.rtic`) in a
+   second `.bss : { RTIC_BSS }` output section after `STABS_DEBUG`.
+   Those debug sections use address 0 and reset the location counter, so
+   GNU ld 2.38 and ld.lld 11 place the section near address `0x30`; every
+   `ADRP` from `.text` to `selinux_state` then fails with
+   `R_AARCH64_ADR_PREL_PG_HI21 out of range`. The patch defines
+   `BSS_FIRST_SECTIONS` to put `KEEP(*(.bss.rtic))` inside the main `.bss`
+   and removes the trailing block, keeping `selinux_state` inside
+   `__bss_start..__bss_stop` so `head.S` clears it.
 
 `OplusKernelEnvConfig.mk` is included only by the top-level Makefile, so its
 `OPLUS_FEATURE_*` values are not visible to Kbuild sub-makes unless exported or

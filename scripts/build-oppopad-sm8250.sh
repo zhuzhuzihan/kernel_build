@@ -36,6 +36,7 @@ disable_antiroot="${DISABLE_ANTIROOT:-true}"
 disable_module_sig="${DISABLE_MODULE_SIG:-true}"
 patch="$workspace/patch/oppopad/disable-oplus-antiroot.patch"
 genksyms_patch="$workspace/patch/oppopad/genksyms-strip-packed.patch"
+lds_patch="$workspace/patch/oppopad/fix-rtic-bss-placement.patch"
 mode="${1:-build}"
 
 case "$mode" in
@@ -79,6 +80,7 @@ make_args=(
 
 verify_source() {
   git -C "$kernel" apply --reverse --check "$genksyms_patch"
+  git -C "$kernel" apply --reverse --check "$lds_patch"
   if [[ "$disable_antiroot" == true ]]; then
     git -C "$kernel" apply --reverse --check "$patch"
   fi
@@ -121,13 +123,17 @@ if [[ -d "$modules/kernel/msm-4.19/techpack" ]]; then
 fi
 
 # Start from an unmodified source tree, then apply build patches.
+#   fix-rtic-bss-placement.patch: move .bss.rtic (selinux_state) into the
+#   main .bss output section; OPPO's trailing second .bss block lands at
+#   address 0x30 after STABS_DEBUG resets the location counter, which makes
+#   ADRP relocations from .text fail out of range in GNU ld and ld.lld 11.
 #   genksyms-strip-packed.patch: hide __packed from the genksyms pass only.
 #   genksyms 4.19 rejects "union __attribute__((packed)) tag" as a syntax
 #   error, silently drops or fails type definitions and skips the CRC for
 #   gsi_write_channel_scratch (and others using those types). The attribute
 #   is not part of the CRC, so the patched header removes it only when
 #   __GENKSYMS__ is defined; the compiled kernel keeps packed layout.
-patches=("$genksyms_patch")
+patches=("$genksyms_patch" "$lds_patch")
 if [[ "$disable_antiroot" == true ]]; then
   patches+=("$patch")
 else
