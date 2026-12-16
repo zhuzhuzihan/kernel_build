@@ -186,6 +186,17 @@ if [[ "$(basename "$feature_file")" == nativefeatures.mk ]]; then
     mkdir -p "$sensor_dir"
     cp -a "$sensor_src/." "$sensor_dir/"
   fi
+
+  # Android 11's modules repository also omits techpack/display/oplus,
+  # while MACH_KONA's konadisp.conf exports CONFIG_DRM_OPLUS=y and the
+  # display code includes oplus_dsi_support.h (OPLUS_BUG_STABILITY).
+  # Restore the Android 13 oplus display sources; its Makefile_back is
+  # the standalone oplus/ Makefile matching the A11 display Makefile.
+  display_oplus_src="$workspace/vendor_overlay/oppopad/display_oplus"
+  display_oplus_dst="$kernel/techpack/display/oplus"
+  if [[ -d "$kernel/techpack/display" && ! -d "$display_oplus_dst" ]]; then
+    cp -a "$display_oplus_src" "$display_oplus_dst"
+  fi
 fi
 
 # Start from an unmodified source tree, then apply build patches.
