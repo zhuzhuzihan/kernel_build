@@ -48,10 +48,12 @@ if toks[0].endswith('ccache'):
 else:
     comp=toks[:1]; flags=toks[1:i]
 pp=comp+['-E','-D__GENKSYMS__']+flags+[src]
-r=subprocess.run(pp,cwd=kernel,stdout=open('/tmp/gsi.i','w'),stderr=subprocess.PIPE)
+outdir=os.path.dirname(d)
+print('outdir',outdir)
+r=subprocess.run(pp,cwd=outdir,stdout=open('/tmp/gsi.i','w'),stderr=subprocess.PIPE)
 print("preprocess rc",r.returncode,"stderr",r.stderr.decode()[:500])
 print("gsi.i size",os.path.getsize('/tmp/gsi.i'))
-g=subprocess.run([os.path.join(kernel,'scripts/genksyms/genksyms'),'-r','/dev/null'],cwd=kernel,stdin=open('/tmp/gsi.i','rb'),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+g=subprocess.run([os.path.join(outdir,'scripts/genksyms/genksyms'),'-r','/dev/null'],cwd=outdir,stdin=open('/tmp/gsi.i','rb'),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 print("genksyms rc",g.returncode,"stdout bytes",len(g.stdout),"lines",g.stdout.count(b'\n'))
 err=g.stderr.decode(errors='replace')
 print("genksyms stderr tail:",err[-2000:])
