@@ -8,7 +8,8 @@ ccflags-y += -I$(srctree)/techpack/display/iris
 ccflags-y += -DOPLUS_FEATURE_PXLW_IRIS5
 endif #/* OPLUS_FEATURE_PXLW_IRIS5 */
 
-obj-$(CONFIG_DRM_OPLUS) += oplus_dsi_support.o \
+obj-$(CONFIG_DRM_OPLUS) += oplus_a11_compat.o \
+	oplus_dsi_support.o \
 	oplus_display_private_api.o \
 	oplus_dc_diming.o \
 	oplus_onscreenfingerprint.o \
