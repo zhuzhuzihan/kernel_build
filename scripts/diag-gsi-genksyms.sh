@@ -25,7 +25,7 @@ make -C "$kernel" "${make_args[@]}" -j"$(nproc)" drivers/platform/msm/gsi/gsi.o 
 d="$out/drivers/platform/msm/gsi"
 echo "=== .cmd head ==="
 head -c 400 "$d/.gsi.o.cmd"; echo
-python3 - "$kernel" "$d" <<'PY'
+OUTDIR="$out" python3 - "$kernel" "$d" <<'PY'
 import os,shlex,subprocess,sys,re
 kernel,d=sys.argv[1],sys.argv[2]
 cmd=None
@@ -48,7 +48,7 @@ if toks[0].endswith('ccache'):
 else:
     comp=toks[:1]; flags=toks[1:i]
 pp=comp+['-E','-D__GENKSYMS__']+flags+[src]
-outdir=os.path.dirname(d)
+outdir=os.environ['OUTDIR']
 print('outdir',outdir)
 r=subprocess.run(pp,cwd=outdir,stdout=open('/tmp/gsi.i','w'),stderr=subprocess.PIPE)
 print("preprocess rc",r.returncode,"stderr",r.stderr.decode()[:500])
