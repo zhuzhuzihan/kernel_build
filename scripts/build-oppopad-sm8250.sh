@@ -35,6 +35,7 @@ image_target="${KERNEL_IMAGE_TARGET:-Image}"
 disable_antiroot="${DISABLE_ANTIROOT:-true}"
 disable_module_sig="${DISABLE_MODULE_SIG:-true}"
 patch="$workspace/patch/oppopad/disable-oplus-antiroot.patch"
+genksyms_patch="$workspace/patch/oppopad/genksyms-strip-packed.patch"
 mode="${1:-build}"
 
 case "$mode" in
@@ -58,12 +59,11 @@ make_args=(
   CLANG_TRIPLE_ARM32=arm-linux-gnueabi-
   CROSS_COMPILE=aarch64-linux-gnu-
   CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-  # Clang is the compiler, but keep GNU binutils for LD/AR/NM/OBJCOPY.
-  # Official AndroidKernel.mk passes REAL_CC=clang with CROSS_COMPILE only,
-  # so the kernel links with aarch64-linux-gnu-ld. ld.lld 11 rejects the
-  # R_AARCH64_ABS32 relocation against the weak undefined __crc_* symbol
-  # that genksyms does not version (gsi_write_channel_scratch); GNU ld
-  # resolves it to zero, matching OPPO's own build.
+  # build.config.common uses LLVM=1: AOSP clang 11 and ld.lld 11 from the
+  # same prebuilt. GNU ld 2.38 (Ubuntu 22.04) additionally fails the
+  # -shared relocatable vmlinux link with R_AARCH64_ADR_PREL_PG_HI21
+  # truncation against selinux_state in .bss.rtic, which ld.lld handles.
+  LLVM=1
   HOSTCC=gcc
   HOSTCXX=g++
   'HOSTCFLAGS=-O2 -Wall -std=gnu89 -fcommon'
@@ -78,13 +78,12 @@ make_args=(
 )
 
 verify_source() {
+  git -C "$kernel" apply --reverse --check "$genksyms_patch"
   if [[ "$disable_antiroot" == true ]]; then
     git -C "$kernel" apply --reverse --check "$patch"
-    git -C "$kernel" diff --binary HEAD \
-      | cmp - "$artifacts/kernel-source.patch"
-  else
-    git -C "$kernel" diff --exit-code HEAD
   fi
+  git -C "$kernel" diff --binary HEAD \
+    | cmp - "$artifacts/kernel-source.patch"
   git -C "$kernel" diff --cached --exit-code
 }
 
@@ -121,20 +120,32 @@ if [[ -d "$modules/kernel/msm-4.19/techpack" ]]; then
   rsync -a "$modules/kernel/msm-4.19/techpack/" "$kernel/techpack/"
 fi
 
-# Start from an unmodified source tree, then apply the anti-root patch.
+# Start from an unmodified source tree, then apply build patches.
+#   genksyms-strip-packed.patch: hide __packed from the genksyms pass only.
+#   genksyms 4.19 rejects "union __attribute__((packed)) tag" as a syntax
+#   error, silently drops or fails type definitions and skips the CRC for
+#   gsi_write_channel_scratch (and others using those types). The attribute
+#   is not part of the CRC, so the patched header removes it only when
+#   __GENKSYMS__ is defined; the compiled kernel keeps packed layout.
+patches=("$genksyms_patch")
 if [[ "$disable_antiroot" == true ]]; then
-  if git -C "$kernel" apply --reverse --check "$patch" >/dev/null 2>&1; then
-    printf 'Anti-root patch already applied.\n'
-  else
-    git -C "$kernel" diff --exit-code HEAD > /dev/null
-    git -C "$kernel" apply --check "$patch"
-    git -C "$kernel" apply "$patch"
-  fi
-  git -C "$kernel" diff --binary HEAD > "$artifacts/kernel-source.patch"
+  patches+=("$patch")
 else
-  git -C "$kernel" diff --exit-code HEAD > /dev/null
   printf 'DISABLE_ANTIROOT=false: building with stock OPPO secure guard.\n'
 fi
+if git -C "$kernel" diff --exit-code HEAD >/dev/null 2>&1; then
+  for p in "${patches[@]}"; do
+    git -C "$kernel" apply --check "$p"
+    git -C "$kernel" apply "$p"
+    printf 'Applied kernel patch: %s\n' "${p#"$workspace"/}"
+  done
+else
+  for p in "${patches[@]}"; do
+    git -C "$kernel" apply --reverse --check "$p"
+  done
+  printf 'Kernel patches already applied.\n'
+fi
+git -C "$kernel" diff --binary HEAD > "$artifacts/kernel-source.patch"
 
 # Kbuild sub-makes do not see variables that OplusKernelEnvConfig.mk only
 # includes in the top-level make: mm/Makefile, drivers/scsi/ufs/Makefile,

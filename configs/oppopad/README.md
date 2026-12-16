@@ -105,31 +105,44 @@ with the `disable_module_sig` workflow input.
 
 1. validates the `kernel/msm-4.19` and `oppo-modules` layout;
 2. creates `vendor -> oppo-modules/vendor` and overlays techpack;
-3. applies `patch/oppopad/disable-oplus-antiroot.patch` and records the diff;
+3. applies `patch/oppopad/disable-oplus-antiroot.patch` and
+   `patch/oppopad/genksyms-strip-packed.patch`, and records the diff;
 4. runs `make vendor/kona-perf_defconfig`;
 5. disables module signature enforcement, runs `olddefconfig`;
-6. builds `Image` with AOSP Clang r399163b as the compiler and GNU binutils `aarch64-linux-gnu-ld` as the linker;
+6. builds `Image` with AOSP Clang r399163b and ld.lld 11 (`LLVM=1`);
 7. verifies that the anti-root guard symbols are absent from `vmlinux`;
 8. emits `Image`, `kernel.config`, `kernel.release`, `build_info.txt`,
    `kernel-source.patch` and `anti-root-verify.log`.
 
-The r399163b toolchain needs three compatibility overrides. OPPO's
-`AndroidKernel.mk` invokes kbuild with `REAL_CC=<clang>` and
-`CROSS_COMPILE=aarch64-linux-gnu-` but no `LLVM=1`, so clang is the compiler
-while LD/AR/NM/OBJCOPY/OBJDUMP come from GNU binutils. The script matches that:
-`LLVM=1` is not passed. With `LLVM=1`, `ld.lld` 11 fails on
-`R_AARCH64_ABS32` against the weak undefined `__crc_gsi_write_channel_scratch`
-(genksyms does not version that symbol because of the packed anonymous union in
-its argument) and stops the vmlinux link; GNU ld resolves the weak symbol to
-zero, which is what the official build does.
+The r399163b toolchain needs three compatibility overrides.
 
-`scripts/Makefile.build` pipes `$(OBJDUMP) -h` into `grep -q __ksymtab`; the old
-LLVM 11 `llvm-objdump` treats the resulting EPIPE as fatal, so the script selects
-GNU `aarch64-linux-gnu-objdump` for `OBJDUMP`. OPPO's 4.19 tree also carries
-legacy old-style function definitions while the top Makefile adds specific
-`-Werror=strict-prototypes`; a bare `-Wno-error` cannot override a more specific
-`-Werror=...`, so `KCFLAGS` adds `-Wno-error=strict-prototypes` (only that
-warning is overridden; clang 11 rejects some newer `-Werror=...` names).
+1. `scripts/Makefile.build` pipes `$(OBJDUMP) -h` into `grep -q __ksymtab`;
+   the old LLVM 11 `llvm-objdump` treats the resulting EPIPE as fatal, so the
+   script selects GNU `aarch64-linux-gnu-objdump` for `OBJDUMP`. Everything
+   else uses the AOSP prebuilt through `LLVM=1`, matching
+   `build.config.common`.
+
+2. OPPO's 4.19 tree carries legacy old-style function definitions while the
+   top Makefile adds specific `-Werror=strict-prototypes`; a bare
+   `-Wno-error` cannot override a more specific `-Werror=...`, so `KCFLAGS`
+   adds `-Wno-error=strict-prototypes` (only that warning is overridden;
+   clang 11 rejects some newer `-Werror=...` names).
+
+3. `patch/oppopad/genksyms-strip-packed.patch` wraps the `__packed` macro in
+   `include/linux/compiler_types.h` with `#ifdef __GENKSYMS__`. OPPO's headers
+   put the attribute between keyword and tag
+   (`struct __packed gsi_tre`, `union __packed gsi_channel_scratch`), which
+   genksyms 4.19 rejects as a syntax error. Kbuild runs genksyms without
+   `-w`, so the errors were silent: `gsi_write_channel_scratch` never got a
+   CRC in `.tmp_gsi.ver` (45 of 46 exports present), the weak undefined
+   `__crc_gsi_write_channel_scratch` stayed in `gsi.o`, and the `-shared`
+   relocatable vmlinux link failed with `R_AARCH64_ABS32` against it.
+   Attributes do not contribute to symbol CRCs, so hiding `__packed` from the
+   `__GENKSYMS__` preprocessing pass only leaves the compiled kernel byte
+   layout unchanged while letting genksyms parse every type and emit all 46
+   CRCs. Do not switch to GNU ld to dodge the ABS32 failure: binutils 2.38
+   then fails the same `-shared` link with `R_AARCH64_ADR_PREL_PG_HI21`
+   truncation against `selinux_state` in `.bss.rtic`, which ld.lld 11 links.
 
 `OplusKernelEnvConfig.mk` is included only by the top-level Makefile, so its
 `OPLUS_FEATURE_*` values are not visible to Kbuild sub-makes unless exported or

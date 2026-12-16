@@ -1,0 +1,22 @@
+diff --git a/include/linux/compiler_types.h b/include/linux/compiler_types.h
+index 593b659..5c6e4a9 100644
+--- a/include/linux/compiler_types.h
++++ b/include/linux/compiler_types.h
+@@ -222,7 +222,17 @@ struct ftrace_likely_data {
+ #define __malloc		__attribute__((__malloc__))
+ #define __used			__attribute__((__used__))
+ #define __noreturn		__attribute__((noreturn))
++#ifdef __GENKSYMS__
++/*
++ * genksyms 4.19 cannot parse an attribute placed between struct/union and
++ * the tag ("union __attribute__((packed)) gsi_channel_scratch"). Attributes
++ * do not take part in the symbol CRC, so hide __packed from the genksyms
++ * preprocessing pass only; the real compile keeps the packed layout.
++ */
++#define __packed
++#else
+ #define __packed		__attribute__((packed))
++#endif
+ #define __weak			__attribute__((weak))
+ #define __alias(symbol)		__attribute__((alias(#symbol)))
+ #define __cold			__attribute__((cold))
