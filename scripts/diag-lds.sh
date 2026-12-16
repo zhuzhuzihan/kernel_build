@@ -20,7 +20,7 @@ make_args=(
 )
 make -C "$kernel" "${make_args[@]}" vendor/kona-perf_defconfig > /tmp/diag-lds-cfg.log 2>&1
 make -C "$kernel" "${make_args[@]}" olddefconfig >> /tmp/diag-lds-cfg.log 2>&1
-make -C "$kernel" "${make_args[@]}" arch/arm64/kernel/vmlinux.lds > /tmp/diag-lds.log 2>&1 || { tail -30 /tmp/diag-lds.log; }
+timeout 420 make -C "$kernel" "${make_args[@]}" -j"$(nproc)" arch/arm64/kernel/vmlinux.lds > /tmp/diag-lds.log 2>&1 || { echo 'lds make failed'; tail -30 /tmp/diag-lds.log; }
 lds="$out/arch/arm64/kernel/vmlinux.lds"
 ls -la "$lds"
 echo "=== bss/rtic grep ==="
