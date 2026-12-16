@@ -20,32 +20,60 @@ make_args=(
 )
 make -C "$kernel" "${make_args[@]}" vendor/kona-perf_defconfig > /tmp/diag-configure.log 2>&1
 make -C "$kernel" "${make_args[@]}" olddefconfig >> /tmp/diag-configure.log 2>&1
-# Keep the genksyms .ver output for inspection.
 sed -i 's/rm -f \$(@D)\/\.tmp_\$(@F) \$(@D)\/\.tmp_\$(@F:.o=.ver);/true;/' "$kernel/scripts/Makefile.build"
-grep -n 'true;' "$kernel/scripts/Makefile.build" | head -3
-set +e
-make -C "$kernel" "${make_args[@]}" V=1 -j"$(nproc)" drivers/platform/msm/gsi/gsi.o > /tmp/diag-gsi.log 2>&1
-rc=$?
-set -e
-echo "make rc=$rc"
-echo "=== genksyms-ish stderr ==="
-grep -nE 'undefined symbol|expand undefined|modversion|syntax error|parse error|genksyms' /tmp/diag-gsi.log | head -40 || true
-echo "=== files ==="
-ls -la "$out/drivers/platform/msm/gsi/" | head -30
-ver="$out/drivers/platform/msm/gsi/.tmp_gsi.o.ver"
-if [[ -f "$ver" ]]; then
-  echo "=== .ver lines: $(wc -l < "$ver") ==="
-  grep -n 'gsi_write_channel_scratch' "$ver" || echo "MISSING gsi_write_channel_scratch in .ver"
-  head -5 "$ver"
-else
-  echo "no .ver at $ver"
-fi
-echo "=== nm .tmp_gsi.o crc symbols ==="
-obj="$out/drivers/platform/msm/gsi/.tmp_gsi.o"
-if [[ -f "$obj" ]]; then
-  aarch64-linux-gnu-nm "$obj" | grep -E '__crc_gsi_write_channel_scratch|__ksymtab_gsi_write_channel_scratch' || true
-fi
-echo "=== preprocessed export lines around symbol ==="
-cmdline=$(grep -n 'CC      drivers/platform/msm/gsi/gsi.o' /tmp/diag-gsi.log | head -1 || true)
-echo "cmdline marker: $cmdline"
-grep -n 'gsi_write_channel_scratch' /tmp/diag-gsi.log | head -20 || true
+make -C "$kernel" "${make_args[@]}" -j"$(nproc)" drivers/platform/msm/gsi/gsi.o > /tmp/diag-gsi.log 2>&1
+d="$out/drivers/platform/msm/gsi"
+echo "=== .cmd head ==="
+head -c 400 "$d/.gsi.o.cmd"; echo
+python3 - "$kernel" "$d" <<'PY'
+import os,shlex,subprocess,sys,re
+kernel,d=sys.argv[1],sys.argv[2]
+cmd=None
+with open(os.path.join(d,'.gsi.o.cmd')) as f:
+    for line in f:
+        if line.startswith('savedcmd_'):
+            cmd=line.split(':=',1)[1].strip(); break
+print("cmd_len",len(cmd))
+toks=shlex.split(cmd)
+print("prefix",toks[:4])
+try:
+    i=toks.index('-c')
+except ValueError:
+    i=None
+print("index -c",i, "tail", toks[-4:])
+# find source (last token)
+src=toks[-1]
+if toks[0].endswith('ccache'):
+    comp=toks[:2]; flags=toks[2:i]
+else:
+    comp=toks[:1]; flags=toks[1:i]
+pp=comp+['-E','-D__GENKSYMS__']+flags+[src]
+r=subprocess.run(pp,cwd=kernel,stdout=open('/tmp/gsi.i','w'),stderr=subprocess.PIPE)
+print("preprocess rc",r.returncode,"stderr",r.stderr.decode()[:500])
+print("gsi.i size",os.path.getsize('/tmp/gsi.i'))
+g=subprocess.run([os.path.join(kernel,'scripts/genksyms/genksyms'),'-r','/dev/null'],cwd=kernel,stdin=open('/tmp/gsi.i','rb'),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+print("genksyms rc",g.returncode,"stdout bytes",len(g.stdout),"lines",g.stdout.count(b'\n'))
+err=g.stderr.decode(errors='replace')
+print("genksyms stderr tail:",err[-2000:])
+out=g.stdout.decode(errors='replace')
+print("has target crc:", 'gsi_write_channel_scratch' in out)
+open('/tmp/gsi.manual.ver','w').write(out)
+ver=os.path.join(d,'.tmp_gsi.ver')
+cur=open(ver).read()
+print("ver same as manual:", cur==out, "cur lines", cur.count('\n'), "manual lines", out.count('\n'))
+print("target crc lines in manual:", [l for l in out.splitlines() if l.startswith('__crc_gsi_write_channel_scratch')])
+lines=open('/tmp/gsi.i',errors='replace').read().splitlines()
+print("preprocessed lines",len(lines))
+for i,l in enumerate(lines):
+    if 'gsi_write_channel_scratch' in l and ('EXPORT_SYMBOL' in l or '(' in l and '?' not in l):
+        print(i+1, l[:220])
+PY
+echo "=== preprocessed EXPORT lines ==="
+grep -n 'EXPORT_SYMBOL(gsi_write_channel_scratch' /tmp/gsi.i | head -10
+echo "=== preprocessed decl lines ==="
+grep -n 'gsi_write_channel_scratch(' /tmp/gsi.i | head -10
+echo "=== context around function def in gsi.i ==="
+n=$(grep -n '^int gsi_write_channel_scratch(' /tmp/gsi.i | head -1 | cut -d: -f1); echo "def line=$n"
+if [[ -n "$n" ]]; then sed -n "$((n-6)),$((n+40))p" /tmp/gsi.i; fi
+echo "=== symtypes/ver files ==="
+ls -la "$d"
