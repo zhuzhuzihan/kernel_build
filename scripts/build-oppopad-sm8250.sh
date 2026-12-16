@@ -124,21 +124,33 @@ case "$mode" in
     ;;
 esac
 
-test -d "$modules/vendor/oplus" || {
-  printf 'OPPO vendor tree not found at %s/vendor/oplus\n' "$modules" >&2
+# Android 11's modules repository keeps both trees under source/android/:
+#   source/android/vendor
+#   source/android/kernel/msm-4.19/techpack
+# Android 13's repository uses vendor/ and kernel/msm-4.19/techpack directly.
+vendor_root=""
+techpack_dir=""
+if [[ -d "$modules/source/android/vendor/oplus" ]]; then
+  vendor_root="$modules/source/android/vendor"
+  techpack_dir="$modules/source/android/kernel/msm-4.19/techpack"
+elif [[ -d "$modules/vendor/oplus" ]]; then
+  vendor_root="$modules/vendor"
+  techpack_dir="$modules/kernel/msm-4.19/techpack"
+else
+  printf 'OPPO vendor tree not found under %s (vendor/oplus or source/android/vendor/oplus)\n' "$modules" >&2
   exit 1
-}
+fi
 
 mkdir -p "$out" "$artifacts"
 
 # Provide the AOSP-style vendor/ and techpack/ roots expected by the symmetric
 # symlinks in the OPPO kernel tree.
 if [[ ! -e "$workspace/vendor" ]]; then
-  ln -s "$modules/vendor" "$workspace/vendor"
+  ln -s "$vendor_root" "$workspace/vendor"
 fi
-if [[ -d "$modules/kernel/msm-4.19/techpack" ]]; then
+if [[ -d "$techpack_dir" ]]; then
   mkdir -p "$kernel/techpack"
-  rsync -a "$modules/kernel/msm-4.19/techpack/" "$kernel/techpack/"
+  rsync -a "$techpack_dir/" "$kernel/techpack/"
 fi
 
 # Start from an unmodified source tree, then apply build patches.
