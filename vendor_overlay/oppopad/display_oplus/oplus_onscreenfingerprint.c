@@ -1,6 +1,6 @@
 /***************************************************************
 ** Copyright (C),  2020,  OPLUS Mobile Comm Corp.,  Ltd
-** OPLUS_BUG_STABILITY
+** VENDOR_EDIT
 ** File : oplus_onscreenfingerprint.c
 ** Description : oplus onscreenfingerprint feature
 ** Version : 1.0
@@ -15,11 +15,7 @@
 #include "oplus_onscreenfingerprint.h"
 #include "oplus_display_private_api.h"
 #include "oplus_display_panel.h"
-#include "oplus_aod.h"
-#include "oplus_display_panel_cabc.h"
-#ifdef OPLUS_FEATURE_ADFR
-#include "oplus_adfr.h"
-#endif
+
 #define DSI_PANEL_OPLUS_DUMMY_VENDOR_NAME  "PanelVendorDummy"
 #define DSI_PANEL_OPLUS_DUMMY_MANUFACTURE_NAME  "dummy1024"
 
@@ -28,22 +24,20 @@ bool oplus_skip_pcc = false;
 bool apollo_backlight_enable = false;
 struct drm_msm_pcc oplus_save_pcc;
 int oplus_dimlayer_hbm = 0;
-int oplus_aod_dim_alpha = CUST_A_NO;
 
 extern int oplus_underbrightness_alpha;
 extern int oplus_dimlayer_dither_threshold;
+extern u32 oplus_last_backlight;
 extern int oplus_panel_alpha;
 extern int hbm_mode;
 extern bool oplus_ffl_trigger_finish;
-extern int dynamic_osc_clock;
+extern int oplus_onscreenfp_status;
 extern ktime_t oplus_onscreenfp_pressed_time;
 extern u32 oplus_onscreenfp_vblank_count;
-int oplus_onscreenfp_status = 0;
 int oplus_dimlayer_hbm_vblank_count = 0;
 atomic_t oplus_dimlayer_hbm_vblank_ref = ATOMIC_INIT(0);
 bool oplus_enhance_mipi_strength = false;
 extern struct oplus_apollo_backlight_list *p_apollo_backlight;
-extern unsigned int is_project(int project);
 
 static struct oplus_brightness_alpha brightness_alpha_lut[] = {
 	{0, 0xff},
@@ -92,12 +86,6 @@ static struct oplus_brightness_alpha brightness_alpha_lut_dc[] = {
 	{223, 0x0},
 };
 
-void oplus_set_aod_dim_alpha(int cust)
-{
-	oplus_aod_dim_alpha = cust;
-	DSI_DEBUG("set oplus_aod_dim_alpha = %d\n", oplus_aod_dim_alpha);
-}
-
 int oplus_get_panel_brightness(void)
 {
 	struct dsi_display *display = get_main_display();
@@ -106,16 +94,6 @@ int oplus_get_panel_brightness(void)
 		return 0;
 
 	return display->panel->bl_config.bl_level;
-}
-
-int oplus_get_panel_power_mode(void)
-{
-	struct dsi_display *display = get_main_display();
-
-	if (!display)
-		return -1;
-
-	return display->panel->power_mode;
 }
 
 static int bl_to_alpha(int brightness)
@@ -156,15 +134,10 @@ static int bl_to_alpha(int brightness)
 
 static int bl_to_alpha_dc(int brightness)
 {
-	struct dsi_display *display = get_main_display();
 	int level = ARRAY_SIZE(brightness_alpha_lut_dc);
 	int i = 0;
 	int alpha;
 
-	if (!display->panel) {
-		pr_err("failed to find display panel\n");
-		return -EINVAL;
-	}
 	for (i = 0; i < ARRAY_SIZE(brightness_alpha_lut_dc); i++){
 		if (brightness_alpha_lut_dc[i].brightness >= brightness)
 			break;
@@ -179,22 +152,16 @@ static int bl_to_alpha_dc(int brightness)
 			brightness_alpha_lut_dc[i-1].brightness,
 			brightness_alpha_lut_dc[i].brightness,
 			brightness_alpha_lut_dc[i-1].alpha,
-			brightness_alpha_lut_dc[i].alpha, display->panel->oplus_priv.bl_interpolate_alpha_dc_nosub);
+			brightness_alpha_lut_dc[i].alpha, false);
 	return alpha;
 }
 
 static int brightness_to_alpha(int brightness)
 {
 	int alpha;
-	struct dsi_display *display = get_main_display();
 
-	if (brightness == 0 || brightness == 1) {
-		if (!strcmp(display->panel->oplus_priv.vendor_name, "AMS643YE01IN20057")) {
-			/*do nothing*/
-		} else {
-			brightness = oplus_last_backlight;
-		}
-	}
+	if (brightness == 0 || brightness == 1)
+		brightness = oplus_last_backlight;
 
 	if (oplus_dimlayer_hbm)
 		alpha = bl_to_alpha(brightness);
@@ -240,19 +207,10 @@ static int oplus_get_panel_brightness_to_alpha(void)
 	int index = 0;
 	uint32_t brightness_panel = 0;
 
-	if (!display || !display->panel) {
+	if (!display)
 		return 0;
-	}
 	if (oplus_panel_alpha)
 		return oplus_panel_alpha;
-
-	/* force dim layer alpha in AOD scene */
-	if (oplus_aod_dim_alpha != CUST_A_NO) {
-		if (oplus_aod_dim_alpha == CUST_A_TRANS)
-			return 0;
-		else if (oplus_aod_dim_alpha == CUST_A_OPAQUE)
-			return 255;
-	}
 
 	if (hbm_mode)
 		return 0;
@@ -261,19 +219,12 @@ static int oplus_get_panel_brightness_to_alpha(void)
 		return brightness_to_alpha(FFL_FP_LEVEL);
 
 	if (apollo_backlight_enable) {
-		if (p_apollo_backlight) {
-			index = oplus_find_index_invmaplist(display->panel->bl_config.bl_level);
-			if (index >= 0) {
-				DSI_DEBUG("[%s] index = %d, panel_level = %d, apollo_level = %d",
-						__func__,
-						index,
-						p_apollo_backlight->panel_bl_list[index],
-						p_apollo_backlight->apollo_bl_list[index]);
-				brightness_panel = p_apollo_backlight->panel_bl_list[index];
-				return brightness_to_alpha(brightness_panel);
-			}
-		} else {
-			DSI_ERR("invalid p_apollo_backlight\n");
+		index = oplus_find_index_invmaplist(display->panel->bl_config.bl_level);
+		DSI_DEBUG("[%s] index = %d, panel_level = %d", __func__, index,
+			p_apollo_backlight->panel_bl_list[index]);
+		if (index >= 0) {
+			brightness_panel = p_apollo_backlight->panel_bl_list[index];
+			return brightness_to_alpha(brightness_panel);
 		}
 	}
 
@@ -364,14 +315,6 @@ static int dsi_panel_parse_oplus_backlight_remapping_config(struct dsi_panel *pa
 	panel->oplus_priv.bl_interpolate_nosub = utils->read_bool(utils->data,
 			"oplus,bl_interpolate_nosub");
 
-	panel->oplus_priv.bl_interpolate_remap_nosub = utils->read_bool(utils->data,
-			"oplus,bl_interpolate_remapping_nosub");
-	pr_info("support bl_interpolate_remap_nosub: %s\n", panel->oplus_priv.bl_interpolate_remap_nosub ? "true" : "false");
-
-	panel->oplus_priv.bl_interpolate_alpha_dc_nosub = utils->read_bool(utils->data,
-			"oplus,bl_interpolate_alpha_dc_nosub");
-	pr_info("support bl_interpolate_alpha_dc_nosub: %s\n", panel->oplus_priv.bl_interpolate_alpha_dc_nosub ? "true" : "false");
-
 	arr = utils->get_property(utils->data, "oplus,dsi-brightness-remapping", &length);
 	if (!arr) {
 		DSI_DEBUG("[%s] oplus,dsi-fod-brightness  not found\n", panel->name);
@@ -426,10 +369,6 @@ error:
 int dsi_panel_parse_oplus_config(struct dsi_panel *panel)
 {
 	struct dsi_parser_utils *utils = &panel->utils;
-	int ret = 0;
-	panel->oplus_priv.is_oplus_project = utils->read_bool(utils->data,
-				"oplus,is-oplus-project");
-	DSI_INFO("dsi is_oplus_project: %s", panel->oplus_priv.is_oplus_project ? "true" : "false");
 
 	dsi_panel_parse_oplus_fod_config(panel);
 	dsi_panel_parse_oplus_backlight_remapping_config(panel);
@@ -446,16 +385,6 @@ int dsi_panel_parse_oplus_config(struct dsi_panel *panel)
 		pr_err("Failed to found panel name, using dumming name\n");
 		panel->oplus_priv.manufacture_name = DSI_PANEL_OPLUS_DUMMY_MANUFACTURE_NAME;
 	}
-	panel->oplus_priv.esd_err_flag_enabled = utils->read_bool(utils->data,
-				"oplus,esd-err-flag-check-enabled");
-	DSI_INFO("oplus,esd-err-flag-check-enabled: %s", panel->oplus_priv.esd_err_flag_enabled ? "true" : "false");
-
-	panel->oplus_priv.aod_on_fod_off = utils->read_bool(utils->data,
-				"oplus,aod_on_fod_off");
-
-	panel->oplus_priv.dfps_idle_off = utils->read_bool(utils->data,
-		"oplus,dfps-idle-off");
-	DSI_INFO("oplus,dfps-idle-off: %s", panel->oplus_priv.dfps_idle_off ? "true" : "false");
 
 	if (!strcmp(panel->oplus_priv.vendor_name, "ANA6706")) {
 		oplus_enhance_mipi_strength = true;
@@ -473,145 +402,9 @@ int dsi_panel_parse_oplus_config(struct dsi_panel *panel)
 	DSI_INFO("aod ramless mode: %s", panel->oplus_priv.is_aod_ramless ? "true" : "false");
 #endif /* OPLUS_FEATURE_AOD_RAMLESS */
 
-	panel->oplus_priv.is_osc_support = utils->read_bool(utils->data, "oplus,osc-support");
-	pr_info("[%s]osc mode support: %s", __func__, panel->oplus_priv.is_osc_support ? "Yes" : "Not");
-	if (panel->oplus_priv.is_osc_support) {
-		ret = utils->read_u32(utils->data, "oplus,mdss-dsi-osc-clk-mode0-rate",
-					&panel->oplus_priv.osc_clk_mode0_rate);
-		if (ret) {
-			pr_err("[%s]failed get panel parameter: oplus,mdss-dsi-osc-clk-mode0-rate\n", __func__);
-			panel->oplus_priv.osc_clk_mode0_rate = 0;
-		}
-		dynamic_osc_clock = panel->oplus_priv.osc_clk_mode0_rate;
-		panel->oplus_priv.osc_clk_rate_lastest = dynamic_osc_clock;
-
-		ret = utils->read_u32(utils->data, "oplus,mdss-dsi-osc-clk-mode1-rate",
-					&panel->oplus_priv.osc_clk_mode1_rate);
-		if (ret) {
-			pr_err("[%s]failed get panel parameter: oplus,mdss-dsi-osc-clk-mode1-rate\n", __func__);
-			panel->oplus_priv.osc_clk_mode1_rate = 0;
-		}
-
-		panel->oplus_priv.is_osc_rewrite_support = utils->read_bool(utils->data, "oplus,osc-rewrite-support");
-		pr_info("[%s]osc rewrite clk rate support: %s", __func__, panel->oplus_priv.is_osc_rewrite_support ? "Yes" : "Not");
-		if (panel->oplus_priv.is_osc_rewrite_support) {
-			ret = utils->read_u32(utils->data, "oplus,mdss-dsi-osc-rewrite-rate",
-							&panel->oplus_priv.osc_rewrite_clk_rate);
-			if (ret) {
-				pr_err("[%s]failed get panel parameter: oplus,mdss-dsi-osc-rewrite-rate \n", __func__);
-				panel->oplus_priv.osc_rewrite_clk_rate = 0;
-			}
-		}
-	}
 	apollo_backlight_enable = utils->read_bool(utils->data,
 				"oplus,apollo_backlight_enable");
 	DSI_INFO("apollo_backlight_enable: %s", apollo_backlight_enable ? "true" : "false");
-
-	panel->oplus_priv.is_raw_backlight = utils->read_bool(utils->data, "oplus,raw-backlight");
-	pr_info("[%s]is_raw_backlight: %s", __func__, panel->oplus_priv.is_raw_backlight? "Yes" : "Not");
-	panel->oplus_priv.is_apollo_support = apollo_backlight_enable;
-	if (panel->oplus_priv.is_apollo_support) {
-		panel->oplus_priv.dc_apollo_sync_enable = utils->read_bool(utils->data, "oplus,dc_apollo_sync_enable");
-		if (panel->oplus_priv.dc_apollo_sync_enable) {
-			ret = utils->read_u32(utils->data, "oplus,dc-apollo-backlight-sync-level",
-					&panel->oplus_priv.dc_apollo_sync_brightness_level);
-			if (ret) {
-				pr_info("[%s] failed to get panel parameter: oplus,dc-apollo-backlight-sync-level\n", __func__);
-				panel->oplus_priv.dc_apollo_sync_brightness_level = 1100;
-			}
-			ret = utils->read_u32(utils->data, "oplus,dc-apollo-backlight-sync-level-pcc-max",
-					&panel->oplus_priv.dc_apollo_sync_brightness_level_pcc);
-			if (ret) {
-				pr_info("[%s] failed to get panel parameter: oplus,dc-apollo-backlight-sync-level-pcc-max\n", __func__);
-				panel->oplus_priv.dc_apollo_sync_brightness_level_pcc = 30000;
-			}
-			ret = utils->read_u32(utils->data, "oplus,dc-apollo-backlight-sync-level-pcc-min",
-					&panel->oplus_priv.dc_apollo_sync_brightness_level_pcc_min);
-			if (ret) {
-				pr_info("[%s] failed to get panel parameter: oplus,dc-apollo-backlight-sync-level-pcc-min\n", __func__);
-				panel->oplus_priv.dc_apollo_sync_brightness_level_pcc_min = 29608;
-			}
-			pr_info("dc apollo sync enable(%d,%d,%d)\n", panel->oplus_priv.dc_apollo_sync_brightness_level,
-				panel->oplus_priv.dc_apollo_sync_brightness_level_pcc,
-				panel->oplus_priv.dc_apollo_sync_brightness_level_pcc_min);
-		}
-	}
-
-	ret = utils->read_u32(utils->data, "oplus,apollo-sync-brightness-level",
-			&panel->oplus_priv.sync_brightness_level);
-	if (ret) {
-		pr_info("[%s] failed to get panel parameter: oplus,apollo-sync-brightness-level\n", __func__);
-		/* Default sync brightness level is set to 200 */
-		panel->oplus_priv.sync_brightness_level = 200;
-	}
-	pr_info("sync level:%d\n", panel->oplus_priv.sync_brightness_level);
-#ifdef OPLUS_FEATURE_ADFR
-	if (oplus_adfr_is_support()) {
-		if (oplus_adfr_get_vsync_mode() == OPLUS_EXTERNAL_TE_TP_VSYNC) {
-			/* power on with vsync_switch_gpio high bacause default timing is fhd OA 60hz */
-			panel->vsync_switch_gpio_level = 1;
-			/* default resolution is FHD when use mux switch */
-			panel->cur_h_active = 1080;
-		}
-	}
-#endif /* OPLUS_FEATURE_ADFR */
-
-#ifdef CONFIG_REGULATOR_TPS65132
-	panel->oplus_priv.is_tps65132_support = utils->read_bool(utils->data,  "oplus,tps65132_support");
-	DSI_INFO("oplus,tps65132_support;: %s", panel->oplus_priv.is_tps65132_support ? "true" : "false");
-#endif /* CONFIG_REGULATOR_TPS65132 */
-
-	panel->oplus_priv.is_90fps_switch = utils->read_bool(utils->data,  "oplus,90fps_switch");
-	DSI_INFO("oplus,is_90fps_switch: %s", panel->oplus_priv.is_90fps_switch ? "true" : "false");
-	panel->oplus_priv.is_dc_seed_support = utils->read_bool(utils->data,  "oplus,dc_seed_support");
-	DSI_INFO("oplus,dc_seed_support: %s", panel->oplus_priv.is_dc_seed_support ? "true" : "false");
-
-#ifdef OPLUS_BUG_STABILITY
-	panel->oplus_priv.gamma_switch_enable = utils->read_bool(utils->data,
-				"oplus,gamma_switch_enable");
-	DSI_INFO("gamma_switch_enable: %s", panel->oplus_priv.gamma_switch_enable ? "true" : "false");
-#endif /*OPLUS_BUG_STABILITY*/
-
-	panel->oplus_priv.lcd_cabc_support = utils->read_bool(utils->data,  "oplus,lcd-cabc-support");
-	DSI_INFO("oplus,lcd-cabc-support: %s", panel->oplus_priv.lcd_cabc_support ? "true" : "false");
-
-	panel->oplus_priv.low_light_adjust_gamma_support = utils->read_bool(utils->data,  "oplus,low-light-adjust-gamma-support");
-	DSI_INFO("oplus,low-light-adjust-gamma-support: %s", panel->oplus_priv.low_light_adjust_gamma_support ? "true" : "false");
-	if (panel->oplus_priv.low_light_adjust_gamma_support) {
-		ret = utils->read_u32(utils->data, "oplus,low-light-adjust-gamma-level",
-				&panel->oplus_priv.low_light_adjust_gamma_level);
-		if (ret) {
-			pr_err("[%s]failed get panel parameter: oplus,low-light-adjust-gamma-level\n", __func__);
-			panel->oplus_priv.low_light_adjust_gamma_level = 0;
-		} else {
-			DSI_INFO("oplus,low-light-adjust-gamma-level: %d", panel->oplus_priv.low_light_adjust_gamma_level);
-		}
-
-		panel->oplus_priv.low_light_gamma_is_adjusted = false;
-	}
-
-	/*#ifdef OPLUS_BUG_STABILITY*/
-	panel->oplus_priv.oplus_fp_hbm_config_flag = utils->read_bool(utils->data, "oplus,fp-hbm-config-flag");
-	/*#ifdef OPLUS_BUG_STABILITY*/
-
-/*******************************************
-		fp_type usage:
-		bit(0):lcd capacitive fingerprint(aod/fod are not supported)
-		bit(1):oled capacitive fingerprint(only support aod)
-		bit(2):optical fingerprint old solution(dim layer and pressed icon are controlled by kernel)
-		bit(3):optical fingerprint new solution(dim layer and pressed icon are not controlled by kernel)
-		bit(4):local hbm
-		bit(5):pressed icon brightness adaptive
-		bit(6):ultrasonic fingerprint
-		bit(7):ultra low power aod
-********************************************/
-	if (is_project(20085)) {  /* oled capacitive fingerprint project */
-		panel->oplus_priv.fp_type = BIT(1);
-	} else {
-		panel->oplus_priv.fp_type = BIT(2);
-	}
-	pr_err("fp_type=0x%x", panel->oplus_priv.fp_type);
-
 	return 0;
 }
 
@@ -690,8 +483,6 @@ int sde_crtc_set_onscreenfinger_defer_sync(struct drm_crtc_state *crtc_state, bo
 	return 0;
 }
 
-extern int dc_apollo_enable;
-
 int sde_crtc_config_fingerprint_dim_layer(struct drm_crtc_state *crtc_state, int stage)
 {
 	struct sde_crtc_state *cstate;
@@ -699,15 +490,10 @@ int sde_crtc_config_fingerprint_dim_layer(struct drm_crtc_state *crtc_state, int
 	struct sde_hw_dim_layer *fingerprint_dim_layer;
 	int alpha = oplus_get_panel_brightness_to_alpha();
 	struct sde_kms *kms;
-	struct dsi_display *display = get_main_display();
 
 	kms = _sde_crtc_get_kms_(crtc_state->crtc);
 	if (!kms || !kms->catalog) {
 		SDE_ERROR("invalid kms\n");
-		return -EINVAL;
-	}
-	if (!display || !display->panel) {
-		SDE_ERROR("failed get_main_display\n");
 		return -EINVAL;
 	}
 
@@ -722,18 +508,9 @@ int sde_crtc_config_fingerprint_dim_layer(struct drm_crtc_state *crtc_state, int
 		return -EINVAL;
 	}
 
-	if (display->panel->oplus_priv.dc_apollo_sync_enable && dc_apollo_enable) {
-		if ((display->panel->bl_config.bl_level == display->panel->oplus_priv.dc_apollo_sync_brightness_level)
-			&& cstate->fingerprint_mode && (display->panel->bl_config.bl_dc_real > 0)) {
-			alpha = brightness_to_alpha(display->panel->bl_config.bl_dc_real);
-		}
-	}
-
 	fingerprint_dim_layer = &cstate->dim_layer[cstate->num_dim_layers];
 	fingerprint_dim_layer->flags = SDE_DRM_DIM_LAYER_INCLUSIVE;
 	fingerprint_dim_layer->stage = stage + SDE_STAGE_0;
-
-	DSI_DEBUG("fingerprint_dim_layer: stage = %d, alpha = %d\n", stage, alpha);
 
 	fingerprint_dim_layer->rect.x = 0;
 	fingerprint_dim_layer->rect.y = 0;
@@ -818,12 +595,6 @@ bool _sde_encoder_setup_dither_for_onscreenfingerprint(struct sde_encoder_phys *
 {
 	struct drm_encoder *drm_enc = phys->parent;
 	struct drm_msm_dither dither;
-	struct dsi_display *display = get_main_display();
-
-	if (!display || !display->panel) {
-		SDE_ERROR("failed get_main_display\n");
-		return -EINVAL;
-	}
 
 	if (!drm_enc || !drm_enc->crtc)
 		return -EFAULT;
@@ -842,25 +613,10 @@ bool _sde_encoder_setup_dither_for_onscreenfingerprint(struct sde_encoder_phys *
 	}
 
 	memcpy(&dither, dither_cfg, len);
-	/* Reduce the intensity of dither to 3 only in compass project */
-	if (!strncmp(display->panel->oplus_priv.vendor_name, "ANA6706", 7) ||
-		!strncmp(display->panel->oplus_priv.vendor_name, "SOFE03F", 7)) {
-		dither.c0_bitdepth = 8;
-		dither.c1_bitdepth = 8;
-		dither.c2_bitdepth = 8;
-		dither.c3_bitdepth = 8;
-	} else if (!strncmp(display->panel->oplus_priv.vendor_name, "AMB655XL08", 10)) {
-		/* config the intensity of dither to 2 3 3 3 for JIN/HIMA*/
-		dither.c0_bitdepth = 6;
-		dither.c1_bitdepth = 8;
-		dither.c2_bitdepth = 8;
-		dither.c3_bitdepth = 8;
-	} else {
-		dither.c0_bitdepth = 6;
-		dither.c1_bitdepth = 6;
-		dither.c2_bitdepth = 6;
-		dither.c3_bitdepth = 6;
-	}
+	dither.c0_bitdepth = 6;
+	dither.c1_bitdepth = 6;
+	dither.c2_bitdepth = 6;
+	dither.c3_bitdepth = 6;
 	dither.temporal_en = 1;
 
 	phys->hw_pp->ops.setup_dither(hw_pp, &dither, len);
@@ -914,7 +670,7 @@ int oplus_display_panel_set_dimlayer_hbm(void *data)
 	}
 	oplus_dimlayer_hbm = value;
 
-#ifdef OPLUS_BUG_STABILITY
+#ifdef VENDOR_EDIT
 	pr_err("debug for oplus_display_set_dimlayer_hbm set oplus_dimlayer_hbm = %d\n", oplus_dimlayer_hbm);
 #endif
 
@@ -941,7 +697,6 @@ int oplus_display_panel_notify_fp_press(void *data)
 #ifdef OPLUS_FEATURE_AOD_RAMLESS
 	struct drm_display_mode *cmd_mode = NULL;
 	struct drm_display_mode *vid_mode = NULL;
-	struct drm_display_mode *cur_mode = NULL;
 	struct drm_display_mode *mode = NULL;
 	bool mode_changed = false;
 #endif /* OPLUS_FEATURE_AOD_RAMLESS */
@@ -954,11 +709,10 @@ int oplus_display_panel_notify_fp_press(void *data)
 	onscreenfp_status = (*p_onscreenfp_status);
 
 	onscreenfp_status = !!onscreenfp_status;
-
 	if (onscreenfp_status == oplus_onscreenfp_status)
 		return 0;
 
-	pr_info("hidl notify fingerpress %s\n", onscreenfp_status ? "on" : "off");
+	pr_err("notify fingerpress %s\n", onscreenfp_status ? "on" : "off");
 
 	vblank_get = drm_crtc_vblank_get(dsi_connector->state->crtc);
 	if (vblank_get) {
@@ -966,7 +720,7 @@ int oplus_display_panel_notify_fp_press(void *data)
 	}
 	oplus_onscreenfp_status = onscreenfp_status;
 
-	if_con = false;/*if_con = onscreenfp_status && (OPLUS_DISPLAY_AOD_SCENE == get_oplus_display_scene());*/
+	if_con = onscreenfp_status && (OPLUS_DISPLAY_AOD_SCENE == get_oplus_display_scene());
 #ifdef OPLUS_FEATURE_AOD_RAMLESS
 	if_con = if_con && !display->panel->oplus_priv.is_aod_ramless;
 #endif /* OPLUS_FEATURE_AOD_RAMLESS */
@@ -1018,7 +772,6 @@ int oplus_display_panel_notify_fp_press(void *data)
 	}
 
 #ifdef OPLUS_FEATURE_AOD_RAMLESS
-	cur_mode = &crtc->state->mode;
 	if (display->panel->oplus_priv.is_aod_ramless) {
 		struct drm_display_mode *set_mode = NULL;
 
@@ -1027,8 +780,6 @@ int oplus_display_panel_notify_fp_press(void *data)
 
 		list_for_each_entry(mode, &dsi_connector->modes, head) {
 			if (drm_mode_vrefresh(mode) == 0)
-				continue;
-			if (mode->clock != cur_mode->clock)
 				continue;
 			if (mode->flags & DRM_MODE_FLAG_VID_MODE_PANEL)
 				vid_mode = mode;
@@ -1056,10 +807,8 @@ int oplus_display_panel_notify_fp_press(void *data)
 	}
 #endif /* OPLUS_FEATURE_AOD_RAMLESS */
 
-	if (onscreenfp_status) {
-		err = drm_atomic_commit(state);
-		drm_atomic_state_put(state);
-	}
+	err = drm_atomic_commit(state);
+	drm_atomic_state_put(state);
 
 #ifdef OPLUS_FEATURE_AOD_RAMLESS
 	if (display->panel->oplus_priv.is_aod_ramless && mode_changed) {
@@ -1083,63 +832,3 @@ error:
 	return 0;
 }
 
-int oplus_ofp_set_fp_type(void *buf)
-{
-	unsigned int *fp_type = buf;
-	struct dsi_display *display = get_main_display();
-
-	if (!display || !display->panel || !fp_type) {
-		pr_err("[%s]: Invalid params\n", __func__);
-		return -EINVAL;
-	}
-	display->panel->oplus_priv.fp_type = *fp_type;
-	return 0;
-}
-
-int oplus_ofp_get_fp_type(void *buf)
-{
-	unsigned int *fp_type = buf;
-	struct dsi_display *display = get_main_display();
-
-	if (!display || !display->panel || !fp_type) {
-		pr_err("[%s]: Invalid params\n", __func__);
-		return -EINVAL;
-	}
-
-	*fp_type = display->panel->oplus_priv.fp_type;
-	DSI_INFO("fp_type:%d\n", *fp_type);
-
-	return 0;
-}
-
-ssize_t oplus_ofp_set_fp_type_attr(struct device *dev,
-				struct device_attribute *attr,
-				const char *buf, size_t count)
-{
-	unsigned int fp_type = 0;
-	struct dsi_display *display = get_main_display();
-
-
-	if (!display || !display->panel || !buf) {
-		pr_err("[%s]: Invalid params\n", __func__);
-		return 0;
-	}
-
-	sscanf(buf, "%du", &fp_type);
-	display->panel->oplus_priv.fp_type = fp_type;
-
-	return count;
-}
-
-ssize_t oplus_ofp_get_fp_type_attr(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct dsi_display *display = get_main_display();
-
-	if (!display || !display->panel || !buf) {
-		pr_err("[%s]: Invalid params\n", __func__);
-		return 0;
-	}
-	DSI_INFO("fp_type:%d\n", display->panel->oplus_priv.fp_type);
-	return sprintf(buf, "%d\n", display->panel->oplus_priv.fp_type);
-}

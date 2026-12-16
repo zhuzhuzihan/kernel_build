@@ -1,6 +1,6 @@
 /***************************************************************
 ** Copyright (C),  2020,  OPLUS Mobile Comm Corp.,  Ltd
-** OPLUS_BUG_STABILITY
+** VENDOR_EDIT
 ** File : oplus_display_panel_power.c
 ** Description : oplus display panel power control
 ** Version : 1.0
@@ -13,14 +13,14 @@
 #include "oplus_display_panel_power.h"
 #if defined(OPLUS_FEATURE_PXLW_IRIS5)
 #include <video/mipi_display.h>
-#include "iris/dsi_iris5_api.h"
-#include "iris/dsi_iris5_lightup.h"
-#include "iris/dsi_iris5_loop_back.h"
+#include "dsi_iris5_api.h"
+#include "dsi_iris5_lightup.h"
+#include "dsi_iris5_loop_back.h"
 #endif
 
 PANEL_VOLTAGE_BAK panel_vol_bak[PANEL_VOLTAGE_ID_MAX] = {{0}, {0}, {2, 0, 1, 2, ""}};
 u32 panel_pwr_vg_base = 0;
-int oplus_request_power_status = OPLUS_DISPLAY_POWER_OFF;
+int oplus_request_power_status = OPLUS_DISPLAY_POWER_ON;
 DEFINE_MUTEX(oplus_power_status_lock);
 
 static int oplus_panel_find_vreg_by_name(const char *name)
@@ -236,7 +236,6 @@ int __oplus_display_set_power_status(int status) {
 	mutex_lock(&oplus_power_status_lock);
 	if(status != oplus_request_power_status) {
 		oplus_request_power_status = status;
-		printk(KERN_INFO "%s oplus_display_set_power_status = %d\n", __func__, status);
 	}
 	mutex_unlock(&oplus_power_status_lock);
 	return 0;
@@ -245,7 +244,7 @@ int __oplus_display_set_power_status(int status) {
 int oplus_display_panel_get_power_status(void *data) {
 	uint32_t *power_status = data;
 
-	printk(KERN_DEBUG "oplus_display_get_power_status = %d\n", get_oplus_display_power_status());
+	printk(KERN_INFO "oplus_display_get_power_status = %d\n", get_oplus_display_power_status());
 	(*power_status) = get_oplus_display_power_status();
 
 	return 0;
@@ -254,6 +253,7 @@ int oplus_display_panel_get_power_status(void *data) {
 int oplus_display_panel_set_power_status(void *data) {
 	uint32_t *temp_save = data;
 
+	printk(KERN_INFO "%s oplus_display_set_power_status = %d\n", __func__, (*temp_save));
 	__oplus_display_set_power_status((*temp_save));
 
 	return 0;
@@ -272,14 +272,14 @@ int oplus_display_panel_regulator_control(void *data) {
 	temp_display = get_main_display();
 	if(temp_save == 0) {
 #if defined(OPLUS_FEATURE_PXLW_IRIS5)
-		if (iris_is_chip_supported())
-			iris_control_pwr_regulator(false);
+		if (iris_get_feature())
+			iris5_control_pwr_regulator(false);
 #endif
 		dsi_pwr_enable_regulator(&temp_display->panel->power_info, false);
 	} else if (temp_save == 1) {
 #if defined(OPLUS_FEATURE_PXLW_IRIS5)
-		if (iris_is_chip_supported())
-			iris_control_pwr_regulator(true);
+		if (iris_get_feature())
+			iris5_control_pwr_regulator(true);
 #endif
 		dsi_pwr_enable_regulator(&temp_display->panel->power_info, true);
 	}

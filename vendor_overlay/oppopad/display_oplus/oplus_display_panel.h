@@ -1,6 +1,6 @@
 /***************************************************************
 ** Copyright (C),  2020,  OPLUS Mobile Comm Corp.,  Ltd
-** OPLUS_BUG_STABILITY
+** VENDOR_EDIT
 ** File : oplus_display_panel.h
 ** Description : oplus display panel char dev  /dev/oplus_panel
 ** Version : 1.0
@@ -51,13 +51,11 @@ static struct device *panel_dev;
 static int panel_ref = 0;
 static struct cdev panel_cdev;
 
-#define APOLLO_BACKLIGHT_LENS 4096*19
+#define APOLLO_BACKLIGHT_LENS 4096*9 //units: bytes 9pages
 
 enum APOLLO_BL_ID : int {
 	APOLLO_BL_4096 = 4096,
 	APOLLO_BL_8192 = 8192,
-	APOLLO_BL_14336 = 14336,
-	APOLLO_BL_18432 = 18432,
 };
 
 struct oplus_apollo_backlight_list {
@@ -91,9 +89,9 @@ struct softiris_color
 	uint32_t color_softiris_status;
 };
 
-/*oplus ioctl case start, please keep pace with DisplayPanelInterface.cpp*/
+/*oplus ioctl case start*/
 #define PANEL_COMMOND_BASE 0x00
-#define PANEL_COMMOND_MAX  0xBC
+#define PANEL_COMMOND_MAX  0x55
 
 #define PANEL_IOCTL_SET_POWER				  PANEL_IOW(0x01, struct panel_vol_set)
 #define PANEL_IOCTL_GET_POWER				  PANEL_IOWR(0x02, struct panel_vol_get)
@@ -140,21 +138,11 @@ struct softiris_color
 #define PANEL_IOCTL_GET_OPLUS_BRIGHTNESS      PANEL_IOWR(0x2B, unsigned int)
 #define PANEL_IOCTL_SET_LCM_CABC              PANEL_IOW(0x2C, unsigned int)
 #define PANEL_IOCTL_GET_LCM_CABC              PANEL_IOWR(0x2D, unsigned int)
-#define PANEL_IOCTL_SET_AOD_AREA              PANEL_IOW(0x2E, struct panel_aod_area_para)
-/* Apollo DC backlight */
-#define PANEL_IOCTL_SET_DC_REAL_BACKLIGHT     PANEL_IOWR(0x37, unsigned int)
+#define PANEL_IOCTL_SET_AOD_AREA              PANEL_IOW(0x2E, unsigned int)
+#define PANEL_IOCTL_GET_OPLUS_MAXBRIGHTNESS   PANEL_IOWR(0x2F, unsigned int)
+
 #define PANEL_IOCTL_SET_APOLLO_BACKLIGHT      PANEL_IOW(0x51, struct apollo_backlight_map_value)
 #define PANEL_IOCTL_GET_SOFTIRIS_COLOR        PANEL_IOWR(0x53, struct softiris_color)
-#define PANEL_IOCTL_SET_DITHER_STATUS        PANEL_IOWR(0x54, unsigned int)
-#define PANEL_IOCTL_GET_DITHER_STATUS        PANEL_IOWR(0x55, unsigned int)
-#ifdef OPLUS_FEATURE_ADFR
-#define PANEL_IOCTL_SET_TE_REFCOUNT_ENABLE	  PANEL_IOW(0x56, unsigned int)
-#define PANEL_IOCTL_GET_TE_REFCOUNT_ENABLE	  PANEL_IOWR(0x57, unsigned int)
-#endif
-#define PANEL_IOCTL_SET_CABC_STATUS              PANEL_IOW(0x59, unsigned int)
-#define PANEL_IOCTL_GET_CABC_STATUS              PANEL_IOWR(0x5A, unsigned int)
-#define PANEL_IOCTL_SET_FP_TYPE               PANEL_IOW(0x64, unsigned int)
-#define PANEL_IOCTL_GET_FP_TYPE               PANEL_IOWR(0x65, unsigned int)
 /*oplus ioctl case end*/
 
 #endif /*_OPLUS_DISPLAY_PANEL_H_*/

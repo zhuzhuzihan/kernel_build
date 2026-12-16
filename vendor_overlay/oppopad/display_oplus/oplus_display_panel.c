@@ -1,6 +1,6 @@
 /***************************************************************
 ** Copyright (C),  2020,  OPLUS Mobile Comm Corp.,  Ltd
-** OPLUS_BUG_STABILITY
+** VENDOR_EDIT
 ** File : oplus_display_panel.c
 ** Description : oplus display panel char dev  /dev/oplus_panel
 ** Version : 1.0
@@ -20,12 +20,8 @@
 #include "oplus_display_panel_power.h"
 #include "oplus_display_panel_common.h"
 #include "oplus_display_panel_seed.h"
-#include "oplus_display_panel_cabc.h"
 #include "oplus_ffl.h"
 #include "oplus_aod.h"
-#ifdef OPLUS_FEATURE_ADFR
-#include "oplus_adfr.h"
-#endif
 
 struct oplus_apollo_backlight_list *p_apollo_backlight = NULL;
 static int oplus_display_set_apollo_backlight_value(void *data);
@@ -81,22 +77,7 @@ static const struct panel_ioctl_desc panel_ioctls[] = {
 	PANEL_IOCTL_DEF(PANEL_IOCTL_GET_DYNAMIC_OSC_CLOCK, oplus_display_panel_get_dynamic_osc_clock),
 	PANEL_IOCTL_DEF(PANEL_IOCTL_SET_APOLLO_BACKLIGHT, oplus_display_set_apollo_backlight_value),
 	PANEL_IOCTL_DEF(PANEL_IOCTL_GET_SOFTIRIS_COLOR, oplus_display_get_softiris_color_status),
-	#ifdef OPLUS_FEATURE_ADFR
-	PANEL_IOCTL_DEF(PANEL_IOCTL_SET_TE_REFCOUNT_ENABLE, oplus_enable_te_refcount),
-	PANEL_IOCTL_DEF(PANEL_IOCTL_GET_TE_REFCOUNT_ENABLE, oplus_get_te_fps),
-	#endif
-	PANEL_IOCTL_DEF(PANEL_IOCTL_SET_DITHER_STATUS, oplus_display_set_dither_status),
-	PANEL_IOCTL_DEF(PANEL_IOCTL_GET_DITHER_STATUS, oplus_display_get_dither_status),
 	PANEL_IOCTL_DEF(PANEL_IOCTL_SET_FP_PRESS, oplus_display_panel_notify_fp_press),
-	PANEL_IOCTL_DEF(PANEL_IOCTL_SET_CABC_STATUS, oplus_display_panel_set_cabc),
-	PANEL_IOCTL_DEF(PANEL_IOCTL_GET_CABC_STATUS, oplus_display_panel_get_cabc),
-	#ifdef OPLUS_FEATURE_AOD_RAMLESS
-	PANEL_IOCTL_DEF(PANEL_IOCTL_SET_AOD_AREA, oplus_ramless_panel_set_aod_area),
-	#endif /* OPLUS_FEATURE_AOD_RAMLESS */
-	PANEL_IOCTL_DEF(PANEL_IOCTL_SET_FP_TYPE, oplus_ofp_set_fp_type),
-	PANEL_IOCTL_DEF(PANEL_IOCTL_GET_FP_TYPE, oplus_ofp_get_fp_type),
-	/* Apollo DC backlight */
-	PANEL_IOCTL_DEF(PANEL_IOCTL_SET_DC_REAL_BACKLIGHT, oplus_display_panel_set_dc_real_brightness),
 };
 
 int oplus_display_fix_apollo_level(void)
@@ -118,16 +99,6 @@ int oplus_display_fix_apollo_level(void)
 			p_apollo_backlight->bl_id_lens= APOLLO_BL_8192;
 			p_apollo_backlight->apollo_bl_list += sizeof(unsigned int)/sizeof(unsigned short);
 			p_apollo_backlight->panel_bl_list = p_apollo_backlight->apollo_bl_list + APOLLO_BL_8192;
-			p_apollo_backlight->bl_fix = true;
-		} else if (apollo_id[0] == APOLLO_BL_14336) {
-			p_apollo_backlight->bl_id_lens = APOLLO_BL_14336;
-			p_apollo_backlight->apollo_bl_list += sizeof(unsigned int)/sizeof(unsigned short);
-			p_apollo_backlight->panel_bl_list = p_apollo_backlight->apollo_bl_list + APOLLO_BL_14336;
-			p_apollo_backlight->bl_fix = true;
-		} else if (apollo_id[0] == APOLLO_BL_18432) {
-			p_apollo_backlight->bl_id_lens = APOLLO_BL_18432;
-			p_apollo_backlight->apollo_bl_list += sizeof(unsigned int)/sizeof(unsigned short);
-			p_apollo_backlight->panel_bl_list = p_apollo_backlight->apollo_bl_list + APOLLO_BL_18432;
 			p_apollo_backlight->bl_fix = true;
 		} else {
 			p_apollo_backlight->bl_id_lens = -1;
@@ -242,9 +213,6 @@ static int oplus_export_dmabuf(int buf_size)
 		page_order = buf_size/PAGE_SIZE;
 	}
 
-	if (page_order > 9)
-		page_order = 9;
-
 	p_apollo_backlight = kzalloc(sizeof(struct oplus_apollo_backlight_list), GFP_KERNEL);
 	if (!p_apollo_backlight) {
 		retcode = -ENOMEM;
@@ -317,7 +285,7 @@ static ssize_t panel_read(struct file *filp, char __user *buffer,
 		size_t count, loff_t *offset)
 {
 	pr_debug("%s\n", __func__);
-	return 0;
+	return count;
 }
 
 static ssize_t panel_write(struct file *file, const char __user *buffer,

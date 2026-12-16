@@ -1,6 +1,6 @@
 /***************************************************************
 ** Copyright (C),  2020,  OPLUS Mobile Comm Corp.,  Ltd
-** OPLUS_BUG_STABILITY
+** VENDOR_EDIT
 ** File : oplus_display_panel_common.c
 ** Description : oplus display panel common feature
 ** Version : 1.0
@@ -69,7 +69,6 @@ struct panel_reg_rw {
 	uint32_t value[PANEL_REG_MAX_LENS]; /*for read, value is empty, just user get function for read the value*/
 };
 
-int dsi_panel_read_panel_reg(struct dsi_display_ctrl *ctrl, struct dsi_panel *panel, u8 cmd, void *rbuf,  size_t len);
 int oplus_display_panel_get_id(void *buf);
 int oplus_display_panel_get_max_brightness(void *buf);
 int oplus_display_panel_set_max_brightness(void *buf);
@@ -93,10 +92,4 @@ int oplus_display_panel_get_dynamic_osc_clock(void *data);
 int __oplus_display_set_mca(int mode);
 int dsi_display_set_mca(struct dsi_display *display);
 int oplus_display_get_softiris_color_status(void *data);
-int oplus_display_panel_hbm_lightspot_check(void);
-int oplus_display_set_dither_status(void *buf);
-int oplus_display_get_dither_status(void *buf);
-int oplus_dsi_update_dynamic_osc_clock(void);
-/* Apollo DC backlight */
-int oplus_display_panel_set_dc_real_brightness(void *data);
 #endif /*_OPLUS_DISPLAY_PANEL_COMMON_H_*/

@@ -1,6 +1,6 @@
 /***************************************************************
 ** Copyright (C),  2020,  OPLUS Mobile Comm Corp.,  Ltd
-** OPLUS_BUG_STABILITY
+** VENDOR_EDIT
 ** File : oplus_onscreenfingerprint.h
 ** Description : oplus onscreenfingerprint feature
 ** Version : 1.0
@@ -19,20 +19,11 @@
 #include "dsi_parser.h"
 #include "sde_encoder_phys.h"
 
+
 #define FFL_FP_LEVEL 150
 
-extern int oplus_onscreenfp_status;
-
-enum CUST_ALPHA_ENUM{
-	CUST_A_NO = 0,
-	CUST_A_TRANS,  /* alpha = 0, transparent */
-	CUST_A_OPAQUE, /* alpha = 255, opaque */
-};
-
-void oplus_set_aod_dim_alpha(int cust);
 
 int oplus_get_panel_brightness(void);
-int oplus_get_panel_power_mode(void);
 
 int dsi_panel_parse_oplus_fod_config(struct dsi_panel *panel);
 
@@ -61,11 +52,4 @@ int sde_plane_check_fingerprint_layer(const struct drm_plane_state *drm_state);
 int oplus_display_panel_set_dimlayer_hbm(void *data);
 int oplus_display_panel_get_dimlayer_hbm(void *data);
 int oplus_display_panel_notify_fp_press(void *data);
-int oplus_ofp_set_fp_type(void *buf);
-int oplus_ofp_get_fp_type(void *buf);
-ssize_t oplus_ofp_set_fp_type_attr(struct device *dev,
-				struct device_attribute *attr,
-				const char *buf, size_t count);
-ssize_t oplus_ofp_get_fp_type_attr(struct device *dev,
-				struct device_attribute *attr, char *buf);
 #endif /*_OPLUS_ONSCREENFINGERPRINT_H_*/

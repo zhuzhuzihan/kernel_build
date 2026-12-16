@@ -4,7 +4,7 @@ ccflags-y += -I$(srctree)/techpack/display/msm/sde
 ccflags-y += -I$(srctree)/techpack/display/rotator
 ccflags-y += -I$(srctree)/techpack/display/oplus
 ifeq ($(OPLUS_FEATURE_PXLW_IRIS5),yes)
-ccflags-y += -I$(srctree)/techpack/display/msm/dsi/iris
+ccflags-y += -I$(srctree)/techpack/display/iris
 ccflags-y += -DOPLUS_FEATURE_PXLW_IRIS5
 endif #/* OPLUS_FEATURE_PXLW_IRIS5 */
 
