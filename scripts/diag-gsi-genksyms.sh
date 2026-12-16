@@ -31,7 +31,7 @@ kernel,d=sys.argv[1],sys.argv[2]
 cmd=None
 with open(os.path.join(d,'.gsi.o.cmd')) as f:
     for line in f:
-        if line.startswith('savedcmd_'):
+        if ':=' in line and 'clang' in line and 'gsi.c' in line:
             cmd=line.split(':=',1)[1].strip(); break
 print("cmd_len",len(cmd))
 toks=shlex.split(cmd)
